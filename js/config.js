@@ -66,20 +66,29 @@ export const ARENA = {
 // --------------------------------------------------------------- rig physics
 // Units: pixels and seconds; angles in radians.
 export const RIG = {
-  RADIUS: 22,                // collision circle
-  ACCEL: 520,                // px/s² when driving forward
-  REVERSE_ACCEL: 300,        // px/s² when reversing
-  MAX_SPEED: 230,            // px/s
-  MAX_REVERSE: 120,          // px/s
-  FRICTION: 2.6,             // per second: velocity × e^(−FRICTION·dt) when coasting
-  TURN_RATE: 3.2,            // rad/s at full speed (scaled down when slow)
-  DASH_SPEED: 520,           // px/s burst
+  RADIUS: 18,                // circular hitbox
+  ACCEL: 420,                // px/s² with throttle
+  BRAKE: 700,                // px/s² braking while still rolling forward
+  REVERSE_ACCEL: 260,        // px/s² once stopped and still braking
+  MAX_SPEED: 240,            // px/s forward
+  MAX_REVERSE: 110,          // px/s backward (reverse is slower)
+  FRICTION: 1.6,             // /s exponential slow-down when coasting (no throttle or brake)
+  ROLL_DRAG: 0.35,           // /s light drag always applied
+  GRIP: 10,                  // /s how fast sideways sliding dies out (lower = more drift)
+  TURN_RATE: 3.0,            // rad/s at or above TURN_FULL_SPEED
+  TURN_FULL_SPEED: 140,      // px/s: below this, steering scales down with speed
+  STEER_VISUAL: 0.45,        // rad: front-wheel angle drawn at full steer
+  WALL_BOUNCE: 0.35,         // fraction of the into-wall speed bounced back
+  WALL_SCRAPE: 0.15,         // fraction of the along-wall speed lost on contact
+  DASH_SPEED: 520,           // px/s burst (dash arrives with the battery phase)
   DASH_TIME: 0.22,           // s
   DASH_COOLDOWN: 0.6,        // s between dashes
-  WALL_BOUNCE: 0.35,         // fraction of speed kept after hitting a wall
   PARK_SPEED: 40,            // px/s: slower than this counts as parked
   PARK_RADIUS: 34,           // px: distance to a node's pad to count as parked there
+  STEAM_SPEED: 0.6,          // fraction of MAX_SPEED above which the chimney trails steam
+  STEAM_INTERVAL: 0.045,     // s between steam puffs at full speed
 };
+
 
 // ------------------------------------------------------------------ battery
 // Two cells: dashes drain the active cell; the idle cell slowly recharges.

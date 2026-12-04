@@ -19,6 +19,8 @@
 import { CANVAS_W, CANVAS_H, COLORS, MAX_DT, font } from './config.js';
 import { Input } from './input.js';
 import { Arena } from './arena.js';
+import { Rig } from './rig.js';
+import { Effects } from './effects.js';
 import level1 from './levels/level1.js';
 import level2 from './levels/level2.js';
 
@@ -89,6 +91,15 @@ function createStates(g) {
         // Debug shortcuts to reach the end screens (only with F3 open).
         if (g.debug && I.wasPressed('debugWin')) { g.completeLevel(); return; }
         if (g.debug && I.wasPressed('debugLose')) { g.changeState(STATE.GAME_OVER, { reason: 'overheat' }); return; }
+
+        // Drive the rig.
+        const controls = {
+          throttle: I.isDown('throttle'),
+          brake: I.isDown('brake'),
+          steer: (I.isDown('right') ? 1 : 0) - (I.isDown('left') ? 1 : 0),
+        };
+        s.rig.update(dt, controls, s.arena, s.effects);
+        s.effects.update(dt);
 
         s.elapsed += dt;
         if (s.timeLeft <= 0) g.changeState(STATE.GAME_OVER, { reason: 'time' });
@@ -273,6 +284,8 @@ export class Game {
       index,
       level,
       arena,
+      rig: new Rig(level.spawn),
+      effects: new Effects(),   // steam trail etc. (per session, so restarts start clean)
       elapsed: 0,
       elixirs: 0,        // pure elixirs brewed (gameplay arrives in later phases)
       score: 0,
@@ -314,7 +327,8 @@ export class Game {
   renderPlaying(ctx) {
     const s = this.session;
     s.arena.render(ctx, this.clock);
-    centerText(ctx, 'The rig and alembics arrive in the next phases.', CANVAS_W / 2, CANVAS_H - 40, font(15), COLORS.inkDim);
+    s.effects.drawBelow(ctx);       // steam trail on the floor behind the rig
+    s.rig.draw(ctx, this.clock);
     // Temporary timer readout (the full HUD comes later).
     const warn = s.timeLeft <= 15;
     centerText(ctx, formatTime(s.timeLeft), CANVAS_W / 2, 40, font(28, 700), warn ? COLORS.danger : COLORS.brassLight);
@@ -331,6 +345,8 @@ export class Game {
       lines.push(`level ${s.level.id} "${s.level.name}"`);
       lines.push(`elapsed ${s.elapsed.toFixed(2)} s   left ${s.timeLeft.toFixed(2)} s`);
       lines.push(`elixirs ${s.elixirs}/${s.level.elixirsRequired}   score ${s.score}`);
+      const r = s.rig;
+      lines.push(`rig speed ${r.speed.toFixed(0)} px/s (fwd ${r.forwardSpeed.toFixed(0)}, drift ${r.sideSpeed.toFixed(0)})   heading ${(r.heading * 180 / Math.PI).toFixed(0)}°   puffs ${s.effects.puffs.length}`);
       const a = s.arena;
       lines.push(`arena: ${a.obstacles.length} obstacles, ${a.nodes.length} nodes, ${a.chargingPads.length} pads, ${a.weightLanes.length} lanes`);
     }
