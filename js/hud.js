@@ -13,7 +13,7 @@
 // drawHud(ctx, view, time) only draws that snapshot. Big floating popups
 // ("PERFECT CHIME", "+PURE ELIXIR"…) live in effects.js.
 
-import { CANVAS_W, CANVAS_H, COLORS, HEAT, BATTERY, font } from './config.js';
+import { CANVAS_W, CANVAS_H, COLORS, HEAT, BATTERY, STALL_LOSE_TIME, font } from './config.js';
 import { toRoman } from './node.js';
 
 // ------------------------------------------------------------- layout
@@ -84,6 +84,7 @@ export function buildHudView(s, clock, mouse) {
         };
       }),
       stalled: b.stalled,
+      stallLeft: b.stalled ? Math.max(0, Math.ceil(STALL_LOSE_TIME - (s.stallTime ?? 0))) : null,
       dashing: !!s.dashing,
     },
 
@@ -250,8 +251,8 @@ function drawBattery(ctx, v, time) {
   if (v.battery.stalled && Math.floor(time * 3) % 2 === 0) {
     ctx.save();
     ctx.fillStyle = 'rgba(120, 10, 0, 0.85)';
-    roundRect(ctx, LEFT.x, LEFT.y + LEFT.h + 6, 110, 24, 5); ctx.fill();
-    label(ctx, 'STALL · no power', LEFT.x + 55, LEFT.y + LEFT.h + 18, 11, '#ffffff', 'center');
+    roundRect(ctx, LEFT.x, LEFT.y + LEFT.h + 6, 150, 24, 5); ctx.fill();
+    label(ctx, `STALL · lose in ${v.battery.stallLeft}s`, LEFT.x + 75, LEFT.y + LEFT.h + 18, 11, '#ffffff', 'center');
     ctx.restore();
   }
 }

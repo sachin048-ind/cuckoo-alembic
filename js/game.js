@@ -16,7 +16,7 @@
 // A "session" holds everything for one attempt at one level; restarting
 // builds a fresh one. Gameplay systems join the session in later phases.
 
-import { CANVAS_W, CANVAS_H, COLORS, MAX_DT, HEAT, BATTERY, ELIXIR, WEIGHTS, font } from './config.js';
+import { CANVAS_W, CANVAS_H, COLORS, MAX_DT, HEAT, BATTERY, ELIXIR, WEIGHTS, STALL_LOSE_TIME, font } from './config.js';
 import { Input } from './input.js';
 import { Arena } from './arena.js';
 import { Rig } from './rig.js';
@@ -27,6 +27,8 @@ import { sfx } from './audio.js';
 import { buildHudView, drawHud, VENT_VALVE } from './hud.js';
 import { Tips, drawTipBanner } from './tips.js';
 import { createWeights } from './weights.js';
+import { evaluateLevel, runStars } from './scoring.js';
+import { loadBest, saveBest } from './storage.js';
 import { circleCircleContact, applyContact } from './collision.js';
 import { createNodes, toRoman } from './node.js';
 import { Pendulum, drawPendulumPanel, GRADE } from './pendulum.js';
@@ -56,7 +58,7 @@ function createStates(g) {
     [STATE.MENU]: {
       enter() { g.session = null; },
       update() {
-        if (g.input.wasPressed('confirm')) g.changeState(STATE.BRIEFING, { levelIndex: 0 });
+        if (g.input.wasPressed('confirm')) { g.newRun(); g.changeState(STATE.BRIEFING, { levelIndex: 0 }); }
       },
       render(ctx) {
         g.drawBackdrop(ctx);
@@ -64,6 +66,12 @@ function createStates(g) {
         if (Math.floor(g.clock * 1.6) % 2 === 0) {
           centerText(ctx, 'Press ENTER', CANVAS_W / 2, 360, font(28, 700), COLORS.brassLight);
         }
+        // Best score per level (localStorage)
+        LEVELS.forEach((L, i) => {
+          const b = g.best[L.id];
+          const text = b ? `Level ${L.id} best: ${b.score}  ${'★'.repeat(b.stars)}${'☆'.repeat(3 - b.stars)}` : `Level ${L.id}: not completed yet`;
+          centerText(ctx, text, CANVAS_W / 2, 440 + i * 28, font(17), b ? COLORS.brassLight : COLORS.inkDim);
+        });
         centerText(ctx, 'R: instant start  ·  P: pause  ·  F3: debug  ·  F4: hitboxes', CANVAS_W / 2, 560, font(15), COLORS.inkDim);
       },
       exit() {},
@@ -175,6 +183,10 @@ function createStates(g) {
         }
         if (cracked && g.crackFlask()) return;   // true = out of spares (game over)
 
+        // Lose if both cells stay empty for STALL_LOSE_TIME continuous seconds.
+        s.stallTime = s.battery.stalled ? s.stallTime + dt : 0;
+        if (s.stallTime >= STALL_LOSE_TIME) { g.changeState(STATE.GAME_OVER, { reason: 'stall' }); return; }
+
         // Cuckoo weights (Level 2): unsynchronised drops and swings.
         if (g.updateWeights(dt)) return;          // true = a hit cracked the last flask
 
@@ -217,7 +229,14 @@ function createStates(g) {
 
     // --------------------------------------------------- LEVEL_COMPLETE
     [STATE.LEVEL_COMPLETE]: {
-      enter() {},
+      enter() {
+        const s = g.session;
+        const r = evaluateLevel(s);
+        g.result = r;
+        g.run.results[s.index] = r;
+        g.newBest = saveBest(s.level.id, r);   // localStorage (try/catch inside)
+        g.best = loadBest();
+      },
       update() {
         const I = g.input;
         if (I.wasPressed('confirm')) g.nextLevel();
@@ -225,14 +244,27 @@ function createStates(g) {
       },
       render(ctx) {
         g.renderPlaying(ctx);
-        dim(ctx, 0.5);
+        dim(ctx, 0.55);
+        const r = g.result;
         const hasNext = g.session.index + 1 < LEVELS.length;
-        drawPanel(ctx, 287, 170, 450, 300);
-        centerText(ctx, 'Level complete!', CANVAS_W / 2, 235, font(40, 700), COLORS.brassLight);
-        centerText(ctx, `Pure elixirs: ${g.session.elixirs}/${g.session.level.elixirsRequired}   ·   Score: ${g.session.score}`, CANVAS_W / 2, 290, font(20), COLORS.ink);
-        centerText(ctx, `Time left: ${formatTime(g.session.timeLeft)}`, CANVAS_W / 2, 325, font(20), COLORS.ink);
-        centerText(ctx, hasNext ? 'Press ENTER for the next level' : 'Press ENTER to finish',
-          CANVAS_W / 2, 400, font(20, 700), COLORS.brassLight);
+        drawPanel(ctx, 262, 96, 500, 470);
+        centerText(ctx, `${g.session.level.name}: complete!`, CANVAS_W / 2, 140, font(30, 700), COLORS.brassLight);
+        drawStars(ctx, CANVAS_W / 2, 188, r.stars, 22);
+        const rows = [
+          ['Pure elixirs', `${r.elixirs} / ${r.required}  (${r.batches} batches)`],
+          ['Average purity', `${r.avgPurity}%`],
+          ['Elixir points', `+${r.elixirPoints}`],
+          ['Time bonus', `${Math.floor(r.timeLeft)} s × 5 = +${r.timeBonus}`],
+          ['No-crack bonus', r.noCrackBonus ? `+${r.noCrackBonus}` : `— (${r.cracks} cracked)`],
+        ];
+        rows.forEach(([k, v], i) => drawRow(ctx, k, v, 236 + i * 34));
+        ctx.fillStyle = COLORS.brass;
+        ctx.fillRect(312, 236 + rows.length * 34 - 14, 400, 2);
+        drawRow(ctx, 'Level score', String(r.score), 236 + rows.length * 34 + 8, true);
+        const best = g.best[g.session.level.id];
+        centerText(ctx, g.newBest ? 'NEW BEST SCORE!' : `Best: ${best?.score ?? r.score}`, CANVAS_W / 2, 470, font(17, 700), g.newBest ? COLORS.elixirPure : COLORS.inkDim);
+        centerText(ctx, hasNext ? `Press ENTER for Level ${g.session.level.id + 1}` : 'Press ENTER to finish',
+          CANVAS_W / 2, 520, font(20, 700), COLORS.brassLight);
       },
       exit() {},
     },
@@ -240,6 +272,8 @@ function createStates(g) {
     // -------------------------------------------------------- GAME_OVER
     [STATE.GAME_OVER]: {
       enter({ reason = 'time' } = {}) { g.gameOverReason = reason; },
+      // Reasons: 'time' (clock hit 0), 'overheat' (every spare flask cracked),
+      // 'stall' (both cells empty for STALL_LOSE_TIME seconds).
       update() {
         // R (global) restarts instantly; Enter or Esc goes to the menu.
         if (g.input.wasPressed('confirm', 'back')) g.changeState(STATE.MENU);
@@ -248,30 +282,48 @@ function createStates(g) {
         g.renderPlaying(ctx);
         dim(ctx, 0.6, '#2a0a04');
         drawPanel(ctx, 287, 170, 450, 300);
-        const why = {
-          time: 'The clock struck the hour before you finished.',
-          overheat: 'Your last spare flask cracked from the heat.',
-          battery: 'Both battery cells ran dry.',
-        }[g.gameOverReason] ?? 'The brew is ruined.';
-        centerText(ctx, 'Game over', CANVAS_W / 2, 235, font(40, 700), COLORS.danger);
-        centerText(ctx, why, CANVAS_W / 2, 300, font(18), COLORS.ink);
-        centerText(ctx, 'Press R to restart', CANVAS_W / 2, 400, font(20, 700), COLORS.brassLight);
+        const [title, why] = {
+          time: ['Out of time', 'The timer reached 0:00 before the quota was brewed.'],
+          overheat: ['Every flask cracked', 'All your spare flasks cracked from the heat.'],
+          stall: ['Stalled', `Both cells sat empty for ${STALL_LOSE_TIME} seconds.`],
+        }[g.gameOverReason] ?? ['Game over', 'The brew is ruined.'];
+        const s = g.session;
+        centerText(ctx, title, CANVAS_W / 2, 230, font(40, 700), COLORS.danger);
+        centerText(ctx, why, CANVAS_W / 2, 290, font(18), COLORS.ink);
+        centerText(ctx, `Pure elixirs ${s.elixirs}/${s.level.elixirsRequired}  ·  score ${s.score}`, CANVAS_W / 2, 330, font(17), COLORS.inkDim);
+        centerText(ctx, 'Press R to restart  ·  ENTER for the menu', CANVAS_W / 2, 400, font(20, 700), COLORS.brassLight);
       },
       exit() {},
     },
 
     // ---------------------------------------------------------- VICTORY
     [STATE.VICTORY]: {
-      enter() {},
+      enter() {
+        const results = LEVELS.map((_, i) => g.run.results[i] ?? null);
+        g.victory = {
+          results,
+          stars: runStars(results),
+          total: results.reduce((a, r) => a + (r?.score ?? 0), 0),
+        };
+      },
       update() {
         if (g.input.wasPressed('confirm', 'back')) g.changeState(STATE.MENU);
       },
       render(ctx) {
         g.drawBackdrop(ctx);
-        drawTitle(ctx, CANVAS_W / 2, 200);
-        drawPanel(ctx, 287, 280, 450, 190);
-        centerText(ctx, 'Every elixir brewed!', CANVAS_W / 2, 330, font(30, 700), COLORS.brassLight);
-        centerText(ctx, 'Press R to play again  ·  ENTER for the menu', CANVAS_W / 2, 410, font(17), COLORS.ink);
+        drawTitle(ctx, CANVAS_W / 2, 140);
+        const v = g.victory;
+        drawPanel(ctx, 262, 210, 500, 360);
+        centerText(ctx, 'Every elixir brewed!', CANVAS_W / 2, 255, font(28, 700), COLORS.brassLight);
+        drawStars(ctx, CANVAS_W / 2, 310, v.stars, 30);
+        LEVELS.forEach((L, i) => {
+          const r = v.results[i];
+          drawRow(ctx, L.name, r ? `${r.score}  ${'★'.repeat(r.stars)}${'☆'.repeat(3 - r.stars)}` : '—', 370 + i * 34);
+        });
+        ctx.fillStyle = COLORS.brass;
+        ctx.fillRect(312, 370 + LEVELS.length * 34 - 14, 400, 2);
+        drawRow(ctx, 'Total score', String(v.total), 370 + LEVELS.length * 34 + 8, true);
+        centerText(ctx, 'Press R to play again  ·  ENTER for the menu', CANVAS_W / 2, 535, font(17), COLORS.ink);
       },
       exit() {},
     },
@@ -289,6 +341,8 @@ export class Game {
     this.input.bindButton(document.getElementById('restart-btn'), 'restart');
 
     this.clock = 0;              // global animation clock (seconds)
+    this.run = { results: {} };  // level index -> evaluateLevel() result, this run
+    this.best = loadBest();      // best score per level (localStorage)
     this.session = null;
     this.gameOverReason = null;
 
@@ -383,6 +437,7 @@ export class Game {
       weights: createWeights(level),     // CuckooWeight hazards (none in Level 1)
       battery: new DualBattery(level.startCharge ? { cellA: level.startCharge[0], cellB: level.startCharge[1] } : {}),
       hissTimer: 0,
+      stallTime: 0,                      // continuous seconds with both cells empty
       nodes: createNodes(arena.nodes),   // AlembicNodes, linked I -> II -> …
       get chain() { return this._chain ??= buildChain(this.nodes); },
       dockedNode: null,
@@ -606,12 +661,28 @@ export class Game {
    * R / Restart button: straight back into play on a fresh session.
    * The current level from any in-level state; Level 1 from MENU / VICTORY.
    */
+  /**
+   * INSTANT RESTART (R / Restart button): straight back into PLAYING with a
+   * brand-new session, so the rig, batteries, flask heat and spares, nodes and
+   * their stages, weights (back to their starting phases), timers, tips and
+   * particles are all rebuilt. Held keys and the cursor are cleared too.
+   * From the menu or after victory it starts a new run at Level 1; otherwise
+   * it replays the current level (dropping its earlier result from the run).
+   */
   restart() {
     const fromStart = !this.session || this.is(STATE.MENU) || this.is(STATE.VICTORY);
+    if (fromStart) this.newRun();
     const index = fromStart ? 0 : this.session.index;
+    delete this.run.results[index];
+    this.input.clear();
+    this.input.mouse.setCursor('default');
+    this.result = null;
     this.session = this.createSession(index);
     this.changeState(STATE.PLAYING);
   }
+
+  /** Forget the current run's level results (a new attempt from Level 1). */
+  newRun() { this.run = { results: {} }; }
 
   completeLevel() { this.changeState(STATE.LEVEL_COMPLETE); }
 
@@ -742,6 +813,43 @@ export class Game {
 // ==========================================================================
 // Drawing helpers (screens are drawn on the canvas, no DOM overlays)
 // ==========================================================================
+
+/** Three brass stars, `filled` of them lit. */
+function drawStars(ctx, cx, cy, filled, size) {
+  for (let i = 0; i < 3; i++) {
+    const x = cx + (i - 1) * size * 2.4;
+    const on = i < filled;
+    ctx.save();
+    ctx.translate(x, cy);
+    ctx.beginPath();
+    for (let k = 0; k < 10; k++) {
+      const r = k % 2 === 0 ? size : size * 0.45;
+      const a = -Math.PI / 2 + (k * Math.PI) / 5;
+      ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+    }
+    ctx.closePath();
+    ctx.fillStyle = on ? COLORS.brassLight : 'rgba(0, 0, 0, 0.45)';
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = on ? COLORS.copperDark : 'rgba(236, 208, 138, 0.35)';
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+/** "Label ............ value" row inside a panel. */
+function drawRow(ctx, label, value, y, strong = false) {
+  ctx.save();
+  ctx.font = font(strong ? 20 : 17, strong ? 700 : 400);
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  ctx.fillStyle = strong ? COLORS.brassLight : COLORS.inkDim;
+  ctx.fillText(label, 312, y);
+  ctx.textAlign = 'right';
+  ctx.fillStyle = strong ? COLORS.brassLight : COLORS.ink;
+  ctx.fillText(value, 712, y);
+  ctx.restore();
+}
 
 const formatTime = (sec) => {
   const t = Math.max(0, Math.ceil(sec));

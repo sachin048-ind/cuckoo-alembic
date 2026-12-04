@@ -171,12 +171,18 @@ export const ELIXIR = {
 export const SCORE = {
   ELIXIR_BASE: 200,          // per PURE elixir
   PURITY_BONUS: 300,         // × purity (0–1) for a PURE elixir
-  PERFECT_FRACTION: 25,      // per perfectly timed condense
-  GOOD_FRACTION: 10,         // per well timed condense
-  TIME_BONUS_PER_SEC: 5,     // per second left at level end
-  OVERHEAT_PENALTY: 150,     // per burst flask
-  HIT_PENALTY: 75,           // per cuckoo-weight hit
+  TIME_BONUS_PER_SEC: 5,     // per whole second left at level end
+  NO_CRACK_BONUS: 300,       // level finished without cracking a flask
 };
+
+// Star rating (1–3): finishing = 1 star, +1 for average purity >= PURITY,
+// +1 for no cracks AND at least TIME_SHARE of the time left. Victory shows
+// the run's average, rounded.
+export const STARS = { PURITY: 90, TIME_SHARE: 0.25 };
+
+// Losing by stalling: both cells empty for this many continuous seconds.
+export const STALL_LOSE_TIME = 10;
+
 
 // ------------------------------------------------------------------- levels
 export const LEVEL_TUNING = {
