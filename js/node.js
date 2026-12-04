@@ -14,6 +14,7 @@
 // coil, and a glass receiving flask. The node glows when docking is possible
 // and stays lit while docked.
 
+import { drawBubbles } from './rig.js';
 import { COLORS, NODE, font } from './config.js';
 
 const ROMAN = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'];
@@ -153,15 +154,31 @@ export class AlembicNode {
     ctx.quadraticCurveTo(x + r * 0.7, y - r * 0.9, cx, cy - 6);
     ctx.stroke();
 
-    // Cooling coil: a copper spiral seen from above
+    // Cooling coil: a copper spiral seen from above. While condensing it glows
+    // hot orange, pulsing, under the copper.
+    const brewing = this.docked && this.condense && !this.condense.complete;
+    const spiral = () => {
+      ctx.beginPath();
+      for (let t = 0; t <= Math.PI * 5; t += 0.2) {
+        const rr = 3 + t * 0.55;
+        const px = cx + Math.cos(t) * rr, py = cy + Math.sin(t) * rr;
+        if (t === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+    };
+    if (brewing) {
+      const glow = 0.55 + Math.sin(time * 5) * 0.25;
+      ctx.save();
+      ctx.shadowColor = `rgba(255, 140, 40, ${glow})`;
+      ctx.shadowBlur = 14;
+      ctx.strokeStyle = `rgba(255, 150, 60, ${glow})`;
+      ctx.lineWidth = 5;
+      spiral();
+      ctx.stroke();
+      ctx.restore();
+    }
     ctx.lineWidth = 2;
     ctx.strokeStyle = COLORS.copperLight;
-    ctx.beginPath();
-    for (let t = 0; t <= Math.PI * 5; t += 0.2) {
-      const rr = 3 + t * 0.55;
-      const px = cx + Math.cos(t) * rr, py = cy + Math.sin(t) * rr;
-      if (t === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-    }
+    spiral();
     ctx.stroke();
     ctx.lineCap = 'butt';
 
@@ -177,6 +194,7 @@ export class AlembicNode {
     ctx.strokeStyle = COLORS.glassEdge;
     ctx.lineWidth = 1.5;
     ctx.beginPath(); ctx.arc(fx, fy, 9, 0, Math.PI * 2); ctx.stroke();
+    if (this.docked) drawBubbles(ctx, fx, fy + 2, 6, time, brewing ? 4 : 2, brewing ? 1.6 : 0.5);
     ctx.fillStyle = 'rgba(255, 255, 255, 0.8)';
     ctx.beginPath(); ctx.arc(fx - 3, fy - 3, 2, 0, Math.PI * 2); ctx.fill();
 

@@ -1,4 +1,4 @@
-// storage.js — best score per level, kept in localStorage.
+// storage.js — best score per level and the mute setting, kept in localStorage.
 // Every access is wrapped in try/catch: storage can be unavailable (private
 // mode, blocked site data, quota). The game then simply doesn't remember.
 
@@ -21,4 +21,15 @@ export function saveBest(levelId, result) {
   best[levelId] = { score: result.score, stars: result.stars, purity: result.avgPurity };
   try { localStorage.setItem(KEY, JSON.stringify(best)); } catch { /* ignore */ }
   return true;
+}
+
+// The mute choice, remembered across visits.
+const MUTE_KEY = 'cuckoo-alembic-muted-v1';
+
+export function loadMuted() {
+  try { return localStorage.getItem(MUTE_KEY) === '1'; } catch { return false; }
+}
+
+export function saveMuted(muted) {
+  try { localStorage.setItem(MUTE_KEY, muted ? '1' : '0'); } catch { /* ignore */ }
 }

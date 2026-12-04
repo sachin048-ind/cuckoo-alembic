@@ -31,6 +31,7 @@ export class Rig {
     this.impactCooldown = 0;
     this.jostle = null;        // set for one frame after a hard impact: { speed, x, y }
     this.flaskShake = 0;       // 0..1: the flask rattles in the heat warning zone (set by the game)
+    this.heat = 0;             // 0..1 flask heat (set by the game): bubbles rise faster when hot
     this.stun = 0;             // s left stunned (no driving) after a weight hit
     this.invuln = 0;           // s of grace after a hit
     this.docked = false;       // locked at a node: no driving until undocked
@@ -247,6 +248,7 @@ export class Rig {
       ctx.fillStyle = liquid;
       ctx.beginPath(); ctx.arc(3, 0, 10, -0.4 + slosh * 0.05, Math.PI + 0.4 + slosh * 0.05); ctx.fill();
       ctx.globalAlpha = 1;
+      drawBubbles(ctx, 3, 0, 9, time, 3 + Math.round(this.heat * 5), 0.6 + this.heat * 2.4);
     }
     circle(ctx, 3, 0, 10, flask);                                  // glass over it
     ctx.strokeStyle = COLORS.glassEdge;
@@ -291,4 +293,23 @@ function circle(ctx, x, y, r, fill) {
   ctx.beginPath();
   ctx.arc(x, y, r, 0, Math.PI * 2);
   ctx.fill();
+}
+
+/**
+ * Bubbling liquid: `count` bubbles rising inside a round flask of radius r at
+ * (x, y), at `speed` flask-heights per second. Deterministic from `time`, so
+ * there is no particle state to keep. Shared with node.js.
+ */
+export function drawBubbles(ctx, x, y, r, time, count, speed) {
+  ctx.save();
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
+  for (let i = 0; i < count; i++) {
+    const seed = i * 7.31;
+    const t = (time * speed + seed * 0.137) % 1;            // 0 = bottom, 1 = surface
+    const bx = x + Math.sin(seed * 3.7) * r * 0.55 + Math.sin(time * 5 + seed) * 1.2;
+    const by = y + r * 0.8 - t * r * 1.4;
+    ctx.globalAlpha = 0.25 + 0.6 * Math.sin(t * Math.PI);
+    ctx.beginPath(); ctx.arc(bx, by, 0.8 + t * 1.4, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.restore();
 }
