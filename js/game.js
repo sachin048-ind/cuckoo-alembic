@@ -24,6 +24,7 @@ import { Effects } from './effects.js';
 import { Flask } from './heat.js';
 import { DualBattery } from './battery.js';
 import { sfx } from './audio.js';
+import { buildHudView, drawHud, VENT_VALVE } from './hud.js';
 import { createNodes, toRoman } from './node.js';
 import { Pendulum, drawPendulumPanel, GRADE } from './pendulum.js';
 import { Batch, buildChain, classifyElixir, ELIXIR_GRADE } from './elixir.js';
@@ -166,7 +167,8 @@ function createStates(g) {
         }
         if (cracked && g.crackFlask()) return;   // true = out of spares (game over)
 
-        // Warning zone: hiss every so often.
+        // Warning zone: the rig's flask rattles (0..1) and hisses every so often.
+        s.rig.flaskShake = carrying && s.flask.warning ? (s.flask.temp - HEAT.WARN_AT) / (HEAT.MAX - HEAT.WARN_AT) : 0;
         if (s.flask.warning && carrying) {
           s.hissTimer -= dt;
           if (s.hissTimer <= 0) { sfx.hiss(); s.hissTimer = HEAT.HISS_INTERVAL; }
@@ -384,7 +386,10 @@ export class Game {
     const say = (text, color) => s.effects.floatText(s.rig.x, s.rig.y - 34, text, color);
     s.battery
       .on('low', (cell) => say(`Cell ${cell} low!`, COLORS.batteryLow))
-      .on('switch', (cell, reason) => say(reason === 'auto' ? `Cell empty: switched to ${cell}` : `Cell ${cell}`, COLORS.brassLight))
+      .on('switch', (cell, reason) => {
+        say(reason === 'auto' ? `Cell empty: switched to ${cell}` : `Cell ${cell}`, COLORS.brassLight);
+        s.effects.popup('BATTERY SWAP', COLORS.batteryFull, { size: 28, life: 1.1 });
+      })
       .on('stall', () => say('STALLED: find a charging pad', COLORS.batteryEmpty))
       .on('recover', (cell) => say(`Power restored (cell ${cell})`, COLORS.batteryFull))
       .on('swapDenied', (why) => { if (why === 'empty') say(`Cell ${s.battery.inactiveCell} is empty`, COLORS.batteryEmpty); });
@@ -438,6 +443,7 @@ export class Game {
     const color = { PERFECT: '#ffe27a', GOOD: '#8ee08a', MISS: '#ff6b4a' }[res.grade];
     const sign = res.purityDelta > 0 ? '+' : '';
     s.effects.floatText(node.x, node.y - node.radius - 26, `${res.grade} ${sign}${res.purityDelta}`, color);
+    if (res.grade === GRADE.PERFECT) s.effects.popup('PERFECT CHIME', '#ffe27a');
     if (res.grade === GRADE.MISS) {
       s.effects.floatText(s.rig.x, s.rig.y - 34, `+${res.heat}° impurity`, COLORS.heatHot);
       if (s.flask.addHeat(res.heat, this.clock)) return this.crackFlask();
@@ -464,6 +470,7 @@ export class Game {
     s.elixirLog.push({ grade: result.grade, purity: Math.round(purity) });
     const color = { [ELIXIR_GRADE.PURE]: COLORS.elixirPure, [ELIXIR_GRADE.CLOUDY]: COLORS.batteryLow, [ELIXIR_GRADE.RUINED]: COLORS.danger }[result.grade];
     s.effects.floatText(node.x, node.y - node.radius - 52, `${result.label}! ${Math.round(purity)}%${result.score ? ` +${result.score}` : ''}`, color);
+    if (result.counts) s.effects.popup('+PURE ELIXIR', COLORS.elixirPure, { size: 40, life: 1.8 });
     s.batch = null;
     if (s.elixirs >= s.level.elixirsRequired && s.completeTimer === null) s.completeTimer = ELIXIR.COMPLETE_DELAY;
   }
@@ -500,6 +507,7 @@ export class Game {
     s.batch = null;
     const last = s.flask.crack();
     s.effects.impactSparks(s.rig.x, s.rig.y, 24);
+    s.effects.popup('FLASK CRACKED', COLORS.danger, { size: 38, life: 1.8 });
     s.effects.floatText(s.rig.x, s.rig.y - 40, last ? 'The last flask cracked!' : `Flask cracked! Batch lost · ${s.flask.spares} spare${s.flask.spares === 1 ? '' : 's'} left`, COLORS.danger);
     if (last) { this.changeState(STATE.GAME_OVER, { reason: 'overheat' }); return true; }
     return false;
@@ -547,21 +555,13 @@ export class Game {
     s.arena.render(ctx, this.clock);
     for (const n of s.nodes) n.draw(ctx, this.clock);   // stills, stage badges, dock glow
     s.effects.drawBelow(ctx);       // steam trail on the floor behind the rig
-    // The flask shakes in the warning zone.
-    s.rig.flaskShake = s.batch && s.flask.warning ? (s.flask.temp - HEAT.WARN_AT) / (HEAT.MAX - HEAT.WARN_AT) : 0;
     s.rig.draw(ctx, this.clock, s.batch ? s.batch.color : null);
     if (s.dockedNode?.condense) drawPendulumPanel(ctx, s.dockedNode.condense, s.dockedNode, this.clock);
     s.effects.drawAbove(ctx);       // impact sparks, floating texts
     if (this.showHitboxes) this.renderHitboxes(ctx);
-    // Temporary flask readout (the full HUD comes later).
-    drawFlaskGauge(ctx, s.flask, !!s.batch, this.input.mouse, this.clock);
-    drawBatteryGauge(ctx, s.battery, 200, 22, this.clock);
-    const bt = s.batch;
-    centerText(ctx, `Elixirs ${s.elixirs}/${s.level.elixirsRequired}${bt ? `  ·  batch ${toRoman(bt.stage) || '—'} ${Math.round(bt.purity)}%` : ''}`,
-      CANVAS_W / 2, 62, font(14, 700), COLORS.brassLight);
-    // Temporary timer readout (the full HUD comes later).
-    const warn = s.timeLeft <= 15;
-    centerText(ctx, formatTime(s.timeLeft), CANVAS_W / 2, 40, font(28, 700), warn ? COLORS.danger : COLORS.brassLight);
+    // HUD (reads state only) and the big popups on top.
+    drawHud(ctx, buildHudView(s, this.clock, this.input.mouse), this.clock);
+    s.effects.drawPopups(ctx);
   }
 
   /**
@@ -649,105 +649,6 @@ export class Game {
 // ==========================================================================
 // Drawing helpers (screens are drawn on the canvas, no DOM overlays)
 // ==========================================================================
-
-/**
- * Temporary dual-battery gauge (the full HUD comes later): two bars, the
- * active cell outlined in brass, a bolt on the cell being charged.
- */
-function drawBatteryGauge(ctx, b, x, y, time) {
-  ctx.save();
-  ctx.font = font(13, 700);
-  ctx.textBaseline = 'middle';
-  for (const [i, cell] of ['A', 'B'].entries()) {
-    const by = y + i * 18, v = b.level(cell) / BATTERY.CAPACITY;
-    const active = cell === b.activeCell;
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
-    ctx.fillRect(x, by, 120, 12);
-    ctx.fillStyle = b.level(cell) < BATTERY.LOW_THRESHOLD ? (b.level(cell) <= 0 ? COLORS.batteryEmpty : COLORS.batteryLow) : COLORS.batteryFull;
-    ctx.fillRect(x + 1, by + 1, 118 * v, 10);
-    ctx.lineWidth = active ? 2 : 1;
-    ctx.strokeStyle = active ? COLORS.brassLight : 'rgba(255, 255, 255, 0.25)';
-    ctx.strokeRect(x, by, 120, 12);
-    ctx.fillStyle = active ? COLORS.brassLight : COLORS.inkDim;
-    ctx.textAlign = 'right';
-    ctx.fillText(cell, x - 6, by + 6);
-    if (!active && b.charging && Math.floor(time * 4) % 2 === 0) {
-      ctx.textAlign = 'left';
-      ctx.fillStyle = COLORS.brassLight;
-      ctx.fillText('⚡', x + 124, by + 6);
-    }
-  }
-  if (b.stalled) {
-    ctx.textAlign = 'left';
-    ctx.fillStyle = COLORS.batteryEmpty;
-    ctx.fillText('STALLED', x + 140, y + 15);
-  }
-  ctx.restore();
-}
-
-/** The vent valve on the HUD (left-click target), top right of the roof band. */
-export const VENT_VALVE = { x: CANVAS_W - 46, y: 36, r: 20 };
-
-/**
- * Temporary flask HUD (the full HUD comes later): heat bar with the warning
- * line, spare flasks, and the clickable vent valve with its cooldown ring.
- */
-function drawFlaskGauge(ctx, flask, carrying, mouse, time) {
-  const x = CANVAS_W - 250, y = 14;
-  const warn = flask.warning && carrying;
-  const shake = warn ? Math.sin(time * 60) * 1.5 : 0;
-  ctx.save();
-  ctx.font = font(12, 700);
-  ctx.textBaseline = 'middle';
-  ctx.textAlign = 'left';
-  ctx.fillStyle = warn ? COLORS.danger : COLORS.ink;
-  ctx.fillText(`FLASK ${Math.round(flask.temp)}°${carrying ? '' : ' (empty)'}`, x + shake, y + 6);
-  // Heat bar with the warning mark at HEAT.WARN_AT
-  const bw = 140, by = y + 16;
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
-  ctx.fillRect(x + shake, by, bw, 12);
-  const t = flask.temp / HEAT.MAX;
-  ctx.fillStyle = t >= HEAT.WARN_AT / HEAT.MAX ? COLORS.heatHot : t >= 0.5 ? COLORS.heatWarm : COLORS.heatCool;
-  if (warn && Math.floor(time * 8) % 2) ctx.fillStyle = '#ffffff';
-  ctx.fillRect(x + 1 + shake, by + 1, (bw - 2) * t, 10);
-  ctx.fillStyle = COLORS.danger;
-  ctx.fillRect(x + bw * (HEAT.WARN_AT / HEAT.MAX), by - 2, 2, 16);
-  ctx.strokeStyle = COLORS.brass;
-  ctx.strokeRect(x + shake, by, bw, 12);
-  // Spare flasks (little bulbs)
-  for (let i = 0; i < HEAT.SPARES; i++) {
-    ctx.fillStyle = i < flask.spares ? COLORS.glassEdge : 'rgba(255, 255, 255, 0.12)';
-    ctx.beginPath(); ctx.arc(x + 8 + i * 16, by + 26, 5, 0, Math.PI * 2); ctx.fill();
-    ctx.fillRect(x + 6 + i * 16, by + 18, 4, 4);
-  }
-  // Vent valve: brass hand-wheel; glows when usable, cooldown ring otherwise
-  const { x: vx, y: vy, r } = VENT_VALVE;
-  const hover = mouse.overCircle(vx, vy, r);
-  if (flask.canVent && (hover || warn)) {
-    ctx.fillStyle = `rgba(255, 210, 110, ${hover ? 0.35 : 0.2 + Math.sin(time * 8) * 0.1})`;
-    ctx.beginPath(); ctx.arc(vx, vy, r + 6, 0, Math.PI * 2); ctx.fill();
-  }
-  ctx.strokeStyle = flask.canVent ? COLORS.brassLight : COLORS.brassDark;
-  ctx.lineWidth = 4;
-  ctx.beginPath(); ctx.arc(vx, vy, r - 4, 0, Math.PI * 2); ctx.stroke();
-  ctx.lineWidth = 3;
-  for (let k = 0; k < 3; k++) {
-    const a = k * (Math.PI / 3) + time * (hover ? 2 : 0);
-    ctx.beginPath(); ctx.moveTo(vx - Math.cos(a) * (r - 4), vy - Math.sin(a) * (r - 4)); ctx.lineTo(vx + Math.cos(a) * (r - 4), vy + Math.sin(a) * (r - 4)); ctx.stroke();
-  }
-  ctx.fillStyle = COLORS.copper;
-  ctx.beginPath(); ctx.arc(vx, vy, 5, 0, Math.PI * 2); ctx.fill();
-  if (flask.ventCooldown > 0) {
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.7)';
-    ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.arc(vx, vy, r + 2, -Math.PI / 2, -Math.PI / 2 + (1 - flask.ventCooldown / HEAT.VENT_COOLDOWN) * Math.PI * 2); ctx.stroke();
-  }
-  ctx.font = font(10, 700);
-  ctx.textAlign = 'center';
-  ctx.fillStyle = COLORS.inkDim;
-  ctx.fillText('VENT', vx, vy + r + 9);
-  ctx.restore();
-}
 
 const formatTime = (sec) => {
   const t = Math.max(0, Math.ceil(sec));

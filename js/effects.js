@@ -15,6 +15,16 @@ export class Effects {
     this.puffs = [];
     this.sparks = [];
     this.texts = [];
+    this.popups = [];
+  }
+
+  /**
+   * Big centred popup ("PERFECT CHIME", "+PURE ELIXIR"…): pops in, rises and
+   * fades. Several stack upwards.
+   */
+  popup(text, color = '#ffe27a', { size = 34, life = 1.4 } = {}) {
+    this.popups.push({ text, color, size, life, age: 0 });
+    if (this.popups.length > 4) this.popups.shift();
   }
 
   /**
@@ -44,6 +54,8 @@ export class Effects {
     this.sparks = this.sparks.filter((s) => s.age < s.life);
     for (const t of this.texts) { t.age += dt; t.y -= 32 * dt; }
     this.texts = this.texts.filter((t) => t.age < t.life);
+    for (const p of this.popups) p.age += dt;
+    this.popups = this.popups.filter((p) => p.age < p.life);
     for (const p of this.puffs) {
       p.age += dt;
       p.x += p.vx * dt;
@@ -96,5 +108,28 @@ export class Effects {
       ctx.fillText(t.text, t.x, t.y);
       ctx.restore();
     }
+  }
+
+  /** Big popups, drawn last (over the HUD). */
+  drawPopups(ctx) {
+    this.popups.forEach((p, i) => {
+      const t = p.age / p.life;
+      const scale = t < 0.12 ? 0.6 + (t / 0.12) * 0.55 : t < 0.24 ? 1.15 - ((t - 0.12) / 0.12) * 0.15 : 1;
+      const y = 210 - (this.popups.length - 1 - i) * 44 - t * 30;
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, (1 - t) * 3);
+      ctx.translate(512, y);
+      ctx.scale(scale, scale);
+      ctx.font = font(p.size, 700);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineWidth = 7;
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = 'rgba(28, 18, 12, 0.9)';
+      ctx.strokeText(p.text, 0, 0);
+      ctx.fillStyle = p.color;
+      ctx.fillText(p.text, 0, 0);
+      ctx.restore();
+    });
   }
 }
