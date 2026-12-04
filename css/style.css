@@ -1,0 +1,73 @@
+/* style.css — page around the canvas: dark wood, brass trim, centred stage. */
+
+:root {
+  --wood-dark: #1c120c;
+  --wood: #2e1d12;
+  --wood-light: #4a2f1c;
+  --brass: #c9a24a;
+  --brass-light: #ecd08a;
+  --copper: #b8693a;
+  --ink: #f3e6c8;
+  --font-ui: Georgia, "Palatino Linotype", "Book Antiqua", serif;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  min-height: 100%;
+  color: var(--ink);
+  font-family: var(--font-ui);
+  /* Dark wood grain from layered gradients (no image files). */
+  background:
+    repeating-linear-gradient(92deg, rgba(0, 0, 0, 0.12) 0 2px, transparent 2px 14px),
+    radial-gradient(ellipse at top, var(--wood-light), var(--wood-dark) 75%);
+  background-color: var(--wood-dark);
+}
+
+#app {
+  width: min(1024px, calc(100vw - 32px));
+  margin: 24px auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+
+.stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1024 / 640;
+  border-radius: 10px;
+  overflow: hidden;
+  /* Brass frame */
+  box-shadow:
+    0 0 0 3px var(--brass),
+    0 0 0 6px var(--wood),
+    0 0 0 8px var(--copper),
+    0 18px 50px rgba(0, 0, 0, 0.6);
+}
+
+canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--wood-dark);
+}
+
+.below-canvas { display: flex; gap: 10px; justify-content: center; }
+
+.brass-btn {
+  padding: 9px 24px;
+  border-radius: 8px;
+  border: 1px solid #7a5a1e;
+  background: linear-gradient(180deg, var(--brass-light), var(--brass) 55%, #8a6a24);
+  color: #2b1a0c;
+  font: 700 16px/1 var(--font-ui);
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), 0 3px 0 #5a3e12;
+}
+.brass-btn:hover { filter: brightness(1.08); }
+.brass-btn:active { transform: translateY(2px); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), 0 1px 0 #5a3e12; }
+.brass-btn:focus-visible { outline: 2px solid var(--brass-light); outline-offset: 3px; }

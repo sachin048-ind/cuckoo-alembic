@@ -1,0 +1,134 @@
+// config.js — every constant and tuning number for Cuckoo Alembic.
+// Groups are plain objects so later phases can tune them live; change values
+// here rather than in game code.
+
+// ------------------------------------------------------------------ canvas
+export const CANVAS_W = 1024;
+export const CANVAS_H = 640;
+export const MAX_DT = 0.05;              // clamp frame delta (tab switches, hitches)
+
+// ------------------------------------------------------------------ palette
+// Brass, copper and dark wood; glass and vapour colours for the alembics.
+export const COLORS = {
+  // wood
+  woodDark: '#1c120c',
+  wood: '#2e1d12',
+  woodMid: '#4a2f1c',
+  woodLight: '#6b4527',
+  woodGrain: 'rgba(0, 0, 0, 0.18)',
+  // metals
+  brass: '#c9a24a',
+  brassLight: '#ecd08a',
+  brassDark: '#7a5a1e',
+  copper: '#b8693a',
+  copperLight: '#e0955f',
+  copperDark: '#6e3a1c',
+  iron: '#3a3a40',
+  steel: '#8a8f98',
+  // glass, vapour, elixir
+  glass: 'rgba(200, 235, 255, 0.25)',
+  glassEdge: 'rgba(230, 248, 255, 0.7)',
+  vapour: 'rgba(235, 240, 255, 0.55)',
+  elixirPure: '#6fe3c4',
+  elixirImpure: '#9a7a4a',
+  // heat and power
+  heatCool: '#4aa8d8',
+  heatWarm: '#f0b030',
+  heatHot: '#e8401c',
+  batteryFull: '#7cd36a',
+  batteryLow: '#e8a33a',
+  batteryEmpty: '#d23a2a',
+  // text and UI
+  ink: '#f3e6c8',
+  inkDim: 'rgba(243, 230, 200, 0.7)',
+  shadow: 'rgba(0, 0, 0, 0.45)',
+  danger: '#ff5a3c',
+};
+
+export const FONT_FAMILY = 'Georgia, "Palatino Linotype", "Book Antiqua", serif';
+/** Canvas font string, e.g. font(24, 700). */
+export const font = (size, weight = 400) => `${weight} ${size}px ${FONT_FAMILY}`;
+
+// --------------------------------------------------------------- rig physics
+// Units: pixels and seconds; angles in radians.
+export const RIG = {
+  RADIUS: 22,                // collision circle
+  ACCEL: 520,                // px/s² when driving forward
+  REVERSE_ACCEL: 300,        // px/s² when reversing
+  MAX_SPEED: 230,            // px/s
+  MAX_REVERSE: 120,          // px/s
+  FRICTION: 2.6,             // per second: velocity × e^(−FRICTION·dt) when coasting
+  TURN_RATE: 3.2,            // rad/s at full speed (scaled down when slow)
+  DASH_SPEED: 520,           // px/s burst
+  DASH_TIME: 0.22,           // s
+  DASH_COOLDOWN: 0.6,        // s between dashes
+  WALL_BOUNCE: 0.35,         // fraction of speed kept after hitting a wall
+  PARK_SPEED: 40,            // px/s: slower than this counts as parked
+  PARK_RADIUS: 34,           // px: distance to a node's pad to count as parked there
+};
+
+// ------------------------------------------------------------------ battery
+// Two cells: dashes drain the active cell; the idle cell slowly recharges.
+export const BATTERY = {
+  CELLS: 2,
+  CAPACITY: 100,             // charge units per cell
+  DASH_COST: 22,             // per dash
+  DRIVE_DRAIN: 1.2,          // per second while accelerating
+  RECHARGE_RATE: 6,          // per second for the idle cell
+  LOW_THRESHOLD: 25,         // gauge turns amber
+  SWAP_TIME: 0.4,            // s to switch cells
+};
+
+// --------------------------------------------------------------------- heat
+// Each flask has a temperature 0–100; at MAX it overheats (bursts).
+export const HEAT = {
+  MAX: 100,
+  START: 20,
+  PASSIVE_RISE: 1.5,         // per second while the burner is lit (condensing)
+  MISS_HEAT: 18,             // added by a badly timed condense
+  GOOD_HEAT: 4,              // added by a well timed condense
+  COOLING: 3,                // per second when idle
+  VENT_AMOUNT: 35,           // removed by venting a flask (mouse click)
+  VENT_COOLDOWN: 2.5,        // s before the same flask can vent again
+  VENT_PURITY_COST: 0.08,    // venting loses some vapour: purity × (1 − cost)
+  WARN_AT: 70,               // flask glows and alarms
+};
+
+// ---------------------------------------------------------------- pendulum
+// The chime swings; pressing condense near the bottom of the swing is best.
+export const PENDULUM = {
+  PERIOD: 1.6,               // s for a full swing (left -> right -> left)
+  AMPLITUDE: 0.6,            // rad
+  PERFECT_WINDOW: 0.06,      // s either side of the chime: perfect
+  GOOD_WINDOW: 0.14,         // s either side: good
+  FRACTIONS_PER_ELIXIR: 4,   // condensed fractions needed to finish one elixir
+};
+
+// ------------------------------------------------------------ cuckoo weights
+export const WEIGHTS = {
+  RADIUS: 18,                // collision circle of a hanging weight
+  DROP_SPEED: 260,           // px/s
+  RISE_SPEED: 90,            // px/s
+  WARN_TIME: 0.8,            // s of shadow warning before a drop
+  HIT_BATTERY_COST: 30,      // charge lost when struck
+  HIT_HEAT: 20,              // heat added to every carried flask when struck
+  STUN_TIME: 0.6,            // s the rig cannot drive after a hit
+};
+
+// ------------------------------------------------------------------ scoring
+export const SCORE = {
+  ELIXIR_BASE: 200,          // per finished elixir
+  PURITY_BONUS: 300,         // × purity (0–1)
+  PERFECT_FRACTION: 25,      // per perfectly timed condense
+  GOOD_FRACTION: 10,         // per well timed condense
+  TIME_BONUS_PER_SEC: 5,     // per second left at level end
+  OVERHEAT_PENALTY: 150,     // per burst flask
+  HIT_PENALTY: 75,           // per cuckoo-weight hit
+  PURE_THRESHOLD: 0.8,       // purity at or above this counts as "pure"
+};
+
+// ------------------------------------------------------------------- levels
+export const LEVEL_TUNING = {
+  1: { TIME_LIMIT: 120, ELIXIRS_REQUIRED: 3 },
+  2: { TIME_LIMIT: 150, ELIXIRS_REQUIRED: 4 },
+};
