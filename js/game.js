@@ -23,7 +23,8 @@ import { Rig } from './rig.js';
 import { Effects } from './effects.js';
 import { Flask } from './heat.js';
 import { DualBattery } from './battery.js';
-import { createNodes } from './node.js';
+import { createNodes, toRoman } from './node.js';
+import { Pendulum, drawPendulumPanel, GRADE } from './pendulum.js';
 import level1 from './levels/level1.js';
 import level2 from './levels/level2.js';
 
@@ -100,6 +101,13 @@ function createStates(g) {
         const docked = !!s.dockedNode;
         for (const n of s.nodes) n.canDock = !docked && n.dockableBy(s.rig);
 
+        // Condensing while docked: SPACE strikes on the pendulum's chime zone.
+        const condense = docked ? s.dockedNode.condense : null;
+        if (condense) {
+          condense.update(dt);
+          if (I.wasPressed('condense') && g.strike(condense)) return;   // true = game over
+        }
+
         // Battery: Q swaps cells; driving / dashing drain the active cell;
         // a charging pad under the rig fills the inactive cell.
         if (I.wasPressed('swapCell')) s.battery.swap();
@@ -108,7 +116,7 @@ function createStates(g) {
         s.battery.update(dt, {
           driving: throttle || brake,
           dashing,
-          condensing: false,              // nodes arrive in a later phase
+          condensing: !!condense && !condense.complete,
           onPad: g.rigOnChargingPad(),
         });
 
@@ -323,6 +331,7 @@ export class Game {
       battery: new DualBattery(),
       nodes: createNodes(arena.nodes),   // AlembicNodes, linked I -> II -> …
       dockedNode: null,
+      fractions: [],                     // condensed fractions { stage, purity, nodeId }
       dashing: false,
       effects: new Effects(),   // steam trail etc. (per session, so restarts start clean)
       elapsed: 0,
@@ -349,7 +358,9 @@ export class Game {
   toggleDock() {
     const s = this.session;
     if (s.dockedNode) {
-      s.dockedNode.docked = false;
+      const node = s.dockedNode;
+      if (node.condense?.complete) node.condense = null;   // collected: next docking starts fresh
+      node.docked = false;
       s.dockedNode = null;
       s.rig.undock();
       return;
@@ -364,6 +375,37 @@ export class Game {
     node.canDock = false;
     s.dockedNode = node;
     s.rig.dockTo(node.dock, node.dockHeading);
+    // Resume an unfinished fraction here, or start a new one.
+    node.condense ??= new Pendulum({
+      stage: node.stage, period: node.period, chimeAngle: node.chimeAngle, chimeWidth: node.chimeWidth,
+    });
+  }
+
+  /**
+   * SPACE while docked. PERFECT / GOOD ring the chime (+purity); a MISS adds
+   * impurity and heats the carried flask. Returns true if the flask overheated.
+   */
+  strike(condense) {
+    const s = this.session;
+    const res = condense.strike();
+    if (!res) return false;
+    const node = s.dockedNode;
+    const color = { PERFECT: '#ffe27a', GOOD: '#8ee08a', MISS: '#ff6b4a' }[res.grade];
+    const sign = res.purityDelta > 0 ? '+' : '';
+    s.effects.floatText(node.x, node.y - node.radius - 26, `${res.grade} ${sign}${res.purityDelta}`, color);
+    if (res.grade === GRADE.MISS) {
+      s.effects.floatText(s.rig.x, s.rig.y - 34, `+${res.heat}° impurity`, COLORS.heatHot);
+      if (s.flask.addHeat(res.heat, this.clock)) {
+        this.changeState(STATE.GAME_OVER, { reason: 'overheat' });
+        return true;
+      }
+    }
+    if (res.complete) {
+      s.fractions.push({ stage: condense.stage, purity: condense.purity, nodeId: node.id });
+      s.effects.floatText(node.x, node.y - node.radius - 48,
+        `Fraction ${toRoman(condense.stage)} condensed · ${Math.round(condense.purity)}% pure`, COLORS.elixirPure);
+    }
+    return false;
   }
 
   /** True while the rig's centre is on a charging pad. */
@@ -409,6 +451,7 @@ export class Game {
     for (const n of s.nodes) n.draw(ctx, this.clock);   // stills, stage badges, dock glow
     s.effects.drawBelow(ctx);       // steam trail on the floor behind the rig
     s.rig.draw(ctx, this.clock);
+    if (s.dockedNode?.condense) drawPendulumPanel(ctx, s.dockedNode.condense, s.dockedNode, this.clock);
     s.effects.drawAbove(ctx);       // impact sparks, floating texts
     if (this.showHitboxes) this.renderHitboxes(ctx);
     // Temporary flask readout (the full HUD comes later).
@@ -476,6 +519,9 @@ export class Game {
       lines.push(`rig speed ${r.speed.toFixed(0)} px/s (fwd ${r.forwardSpeed.toFixed(0)}, drift ${r.sideSpeed.toFixed(0)})   heading ${(r.heading * 180 / Math.PI).toFixed(0)}°   puffs ${s.effects.puffs.length}`);
       lines.push(`flask ${s.flask.temp.toFixed(1)}° / ${HEAT.MAX}   impact cooldown ${r.impactCooldown.toFixed(2)} s`);
       lines.push(`nodes ${s.nodes.map((n) => `${n.id}:${n.stageLabel}${n.next ? '→' + n.next.id : ''}${n.canDock ? '*' : ''}`).join(' ')}   docked ${s.dockedNode ? s.dockedNode.id : '—'}`);
+      const p = s.dockedNode?.condense;
+      if (p) lines.push(`pendulum ${(p.angle * 180 / Math.PI).toFixed(1)}° zone ${(p.chimeAngle * 180 / Math.PI).toFixed(0)}±${(p.halfWidth * 180 / Math.PI).toFixed(1)}° period ${p.period}s  chimes ${p.chimes.join(',') || '—'}  purity ${p.purity.toFixed(0)}  misses ${p.misses}`);
+      lines.push(`fractions ${s.fractions.map((f) => `${toRoman(f.stage)}:${Math.round(f.purity)}%`).join(' ') || '—'}`);
       const b = s.battery;
       lines.push(`battery A ${b.cellA.toFixed(1)}  B ${b.cellB.toFixed(1)}  active ${b.activeCell}  swap cd ${b.swapCooldown.toFixed(2)}${s.dashing ? '  DASH' : ''}${b.charging ? '  CHARGING' : ''}${b.stalled ? '  STALLED' : ''}`);
       const a = s.arena;

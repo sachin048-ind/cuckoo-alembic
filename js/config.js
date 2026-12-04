@@ -114,8 +114,6 @@ export const HEAT = {
   MAX: 100,
   START: 20,
   PASSIVE_RISE: 1.5,         // per second while the burner is lit (condensing)
-  MISS_HEAT: 18,             // added by a badly timed condense
-  GOOD_HEAT: 4,              // added by a well timed condense
   COOLING: 3,                // per second when idle
   VENT_AMOUNT: 35,           // removed by venting a flask (mouse click)
   VENT_COOLDOWN: 2.5,        // s before the same flask can vent again
@@ -129,12 +127,20 @@ export const HEAT = {
 // ---------------------------------------------------------------- pendulum
 // The chime swings; pressing condense near the bottom of the swing is best.
 export const PENDULUM = {
-  PERIOD: 1.6,               // s for a full swing (left -> right -> left)
-  AMPLITUDE: 0.6,            // rad
-  PERFECT_WINDOW: 0.06,      // s either side of the chime: perfect
-  GOOD_WINDOW: 0.14,         // s either side: good
+  PERIOD: 1.6,               // s per full swing (left -> right -> left); nodes may override
+  AMPLITUDE: 0.85,           // rad either side of straight down
+  CHIME_ANGLE: 0.3,          // rad: default centre of the chime zone on the arc
+  CHIME_WIDTH: 0.24,         // rad: default zone width (narrow = hard); nodes may override
+  PERFECT_SHARE: 0.35,       // inner share of the zone that grades PERFECT
+  CHIMES_PER_FRACTION: 3,    // PERFECT/GOOD chimes needed to condense one fraction
+  PERFECT_PURITY: 34,        // purity added by a PERFECT chime
+  GOOD_PURITY: 20,           // purity added by a GOOD chime
+  MISS_PURITY: -15,          // impurity from a MISS (outside the zone)
+  MISS_HEAT: 10,             // heat a MISS adds to the carried flask
+  PRESS_LOCKOUT: 0.15,       // s after a press before SPACE counts again (no mashing)
   FRACTIONS_PER_ELIXIR: 4,   // condensed fractions needed to finish one elixir
 };
+
 
 // ------------------------------------------------------------ cuckoo weights
 export const WEIGHTS = {

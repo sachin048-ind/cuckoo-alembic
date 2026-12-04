@@ -15,9 +15,9 @@ export default {
   spawn: { x: 512, y: 580, angle: -Math.PI / 2 },
 
   nodes: [
-    { id: 'A', label: 'West Still', x: 170, y: 200, stage: 1, next: 'B' },
-    { id: 'B', label: 'Clock Still', x: 512, y: 230, stage: 2, next: 'C' },
-    { id: 'C', label: 'East Still', x: 860, y: 200, stage: 3 },
+    { id: 'A', label: 'West Still', x: 170, y: 200, stage: 1, next: 'B', period: 1.5, chimeAngle: 0.25, chimeWidth: 0.22 },
+    { id: 'B', label: 'Clock Still', x: 512, y: 230, stage: 2, next: 'C', period: 1.2, chimeAngle: -0.3, chimeWidth: 0.18 },
+    { id: 'C', label: 'East Still', x: 860, y: 200, stage: 3, period: 1.0, chimeAngle: 0.4, chimeWidth: 0.16 },
   ],
   pipes: [
     { from: 'A', to: 'B', via: [{ x: 170, y: 150 }, { x: 512, y: 150 }] },

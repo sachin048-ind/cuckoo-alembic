@@ -8,6 +8,7 @@
 //                   …and the rig is slower than NODE.DOCK_MAX_SPEED
 //   stage           the vapour fraction it handles: 1, 2, 3… (shown as I, II, III)
 //   next            the next AlembicNode in the chain (or null for the last)
+//   period, chimeAngle, chimeWidth   condense timing (pendulum.js)
 //
 // Drawing: a copper boiler with a domed still head, a swan neck into a cooling
 // coil, and a glass receiving flask. The node glows when docking is possible
@@ -31,6 +32,11 @@ export class AlembicNode {
     this.stage = data.stage ?? 1;
     this.nextId = data.next ?? null;
     this.next = null;                 // linked after every node exists (see linkNodes)
+    // Condense timing for this still (see pendulum.js); undefined = defaults.
+    this.period = data.period;        // s per pendulum swing
+    this.chimeAngle = data.chimeAngle;// rad: chime zone centre on the arc
+    this.chimeWidth = data.chimeWidth;// rad: chime zone width (narrow = hard)
+    this.condense = null;             // the fraction in progress here (a Pendulum), kept across undocking
     this.docked = false;
     this.canDock = false;             // set every frame by the game (drives the glow)
   }

@@ -26,8 +26,9 @@ export default {
   spawn: { x: 140, y: 560, angle: -Math.PI / 2 },
 
   nodes: [
-    { id: 'A', label: 'North Still', x: 300, y: 220, stage: 1, next: 'B' },
-    { id: 'B', label: 'East Still', x: 740, y: 300, stage: 2 },
+    // period: pendulum swing (s); chimeAngle / chimeWidth: chime zone (rad).
+    { id: 'A', label: 'North Still', x: 300, y: 220, stage: 1, next: 'B', period: 1.6, chimeAngle: 0.3, chimeWidth: 0.3 },
+    { id: 'B', label: 'East Still', x: 740, y: 300, stage: 2, period: 1.4, chimeAngle: -0.35, chimeWidth: 0.24 },
   ],
   pipes: [
     { from: 'A', to: 'B', via: [{ x: 520, y: 220 }, { x: 520, y: 300 }] },
