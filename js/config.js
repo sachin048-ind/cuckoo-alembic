@@ -178,6 +178,6 @@ export const SCORE = {
 
 // ------------------------------------------------------------------- levels
 export const LEVEL_TUNING = {
-  1: { TIME_LIMIT: 120, ELIXIRS_REQUIRED: 3 },
-  2: { TIME_LIMIT: 150, ELIXIRS_REQUIRED: 4 },
+  1: { TIME_LIMIT: 180, ELIXIRS_REQUIRED: 3, SPARES: 3 },   // guided intro
+  2: { TIME_LIMIT: 150, ELIXIRS_REQUIRED: 4, SPARES: 3 },
 };

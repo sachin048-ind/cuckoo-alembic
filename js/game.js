@@ -25,6 +25,7 @@ import { Flask } from './heat.js';
 import { DualBattery } from './battery.js';
 import { sfx } from './audio.js';
 import { buildHudView, drawHud, VENT_VALVE } from './hud.js';
+import { Tips, drawTipBanner } from './tips.js';
 import { createNodes, toRoman } from './node.js';
 import { Pendulum, drawPendulumPanel, GRADE } from './pendulum.js';
 import { Batch, buildChain, classifyElixir, ELIXIR_GRADE } from './elixir.js';
@@ -82,7 +83,8 @@ function createStates(g) {
         centerText(ctx, `Level ${L.id} · ${L.tag}`, CANVAS_W / 2, 200, font(16, 700), COLORS.copperLight);
         centerText(ctx, L.name, CANVAS_W / 2, 245, font(40, 700), COLORS.brassLight);
         centerText(ctx, `Brew ${L.elixirsRequired} pure elixirs`, CANVAS_W / 2, 310, font(20), COLORS.ink);
-        centerText(ctx, `Time limit: ${L.timeLimit} s`, CANVAS_W / 2, 345, font(20), COLORS.ink);
+        centerText(ctx, `Time limit: ${L.timeLimit} s  ·  Flask spares: ${L.spares}`, CANVAS_W / 2, 345, font(20), COLORS.ink);
+        if (L.tips) centerText(ctx, 'Tips will guide you step by step.', CANVAS_W / 2, 380, font(16), COLORS.inkDim);
         centerText(ctx, 'Press ENTER to begin  ·  Esc: menu', CANVAS_W / 2, 440, font(20, 700), COLORS.brassLight);
       },
       exit() {},
@@ -125,7 +127,7 @@ function createStates(g) {
 
         // Battery: Q swaps cells; driving / dashing drain the active cell;
         // a charging pad under the rig fills the inactive cell.
-        if (I.wasPressed('swapCell')) s.battery.swap();
+        if (I.wasPressed('swapCell') && s.battery.swap()) s.stats.swaps++;
         const throttle = !docked && I.isDown('throttle'), brake = !docked && I.isDown('brake');
         const dashing = !docked && I.isDown('dash') && throttle && s.battery.canDash();
         s.battery.update(dt, {
@@ -166,6 +168,11 @@ function createStates(g) {
           }
         }
         if (cracked && g.crackFlask()) return;   // true = out of spares (game over)
+
+        // Counters the tips (and later the run log) read.
+        if (dashing) s.stats.dashTime += dt;
+        if (s.battery.charging) s.stats.chargeTime += dt;
+        s.tips?.update(dt, s);
 
         // Warning zone: the rig's flask rattles (0..1) and hisses every so often.
         s.rig.flaskShake = carrying && s.flask.warning ? (s.flask.temp - HEAT.WARN_AT) / (HEAT.MAX - HEAT.WARN_AT) : 0;
@@ -361,7 +368,9 @@ export class Game {
       level,
       arena,
       rig: new Rig(level.spawn),
-      flask: new Flask(),       // the flask the rig carries (heat system grows in its phase)
+      flask: new Flask({ spares: level.spares }),   // the flask carrying the batch
+      tips: level.tips ? new Tips(level.tips) : null,   // Level 1 step-by-step banner
+      stats: { chimes: 0, vents: 0, swaps: 0, dashTime: 0, chargeTime: 0 },   // for tips and the run log
       battery: new DualBattery(),
       hissTimer: 0,
       nodes: createNodes(arena.nodes),   // AlembicNodes, linked I -> II -> …
@@ -444,6 +453,7 @@ export class Game {
     const sign = res.purityDelta > 0 ? '+' : '';
     s.effects.floatText(node.x, node.y - node.radius - 26, `${res.grade} ${sign}${res.purityDelta}`, color);
     if (res.grade === GRADE.PERFECT) s.effects.popup('PERFECT CHIME', '#ffe27a');
+    if (res.grade !== GRADE.MISS) s.stats.chimes++;
     if (res.grade === GRADE.MISS) {
       s.effects.floatText(s.rig.x, s.rig.y - 34, `+${res.heat}° impurity`, COLORS.heatHot);
       if (s.flask.addHeat(res.heat, this.clock)) return this.crackFlask();
@@ -486,6 +496,7 @@ export class Game {
       return false;
     }
     sfx.vent();
+    s.stats.vents++;
     const c = s.rig.chimney;
     for (let i = 0; i < 14; i++) s.effects.steam(c.x, c.y, (Math.random() - 0.5) * 160, -40 - Math.random() * 120, { life: 1.1, size: 6, grow: 22 });
     s.effects.floatText(s.rig.x, s.rig.y - 34, `Vented −${HEAT.VENT_AMOUNT}°${s.batch ? ` · −${HEAT.VENT_PURITY_COST} purity` : ''}`, COLORS.heatCool);
@@ -561,6 +572,7 @@ export class Game {
     if (this.showHitboxes) this.renderHitboxes(ctx);
     // HUD (reads state only) and the big popups on top.
     drawHud(ctx, buildHudView(s, this.clock, this.input.mouse), this.clock);
+    if (s.tips) drawTipBanner(ctx, s.tips.view());
     s.effects.drawPopups(ctx);
   }
 

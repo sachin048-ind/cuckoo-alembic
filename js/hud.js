@@ -69,7 +69,7 @@ export function buildHudView(s, clock, mouse) {
     elixirsDone: s.elixirs >= level.elixirsRequired,
     timer: { text: mmss(s.timeLeft), danger, pulse: danger ? (Math.sin(clock * 8) + 1) / 2 : 0 },
     score: String(s.score),
-    spares: { left: f.spares, total: HEAT.SPARES },
+    spares: { left: f.spares, total: level.spares ?? HEAT.SPARES },
 
     battery: {
       cells: ['A', 'B'].map((id) => {

@@ -11,6 +11,7 @@ export default {
   tag: 'Hard',
   get timeLimit() { return LEVEL_TUNING[2].TIME_LIMIT; },
   get elixirsRequired() { return LEVEL_TUNING[2].ELIXIRS_REQUIRED; },
+  get spares() { return LEVEL_TUNING[2].SPARES; },
 
   spawn: { x: 512, y: 580, angle: -Math.PI / 2 },
 
