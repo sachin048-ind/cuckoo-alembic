@@ -18,6 +18,7 @@
 
 import { CANVAS_W, CANVAS_H, COLORS, MAX_DT, font } from './config.js';
 import { Input } from './input.js';
+import { Arena } from './arena.js';
 import level1 from './levels/level1.js';
 import level2 from './levels/level2.js';
 
@@ -265,9 +266,13 @@ export class Game {
 
   createSession(index) {
     const level = LEVELS[index];
+    const arena = new Arena(level);   // static art is pre-rendered once per level
+    const problems = arena.validate();
+    if (problems.length) console.warn(`Level ${level.id} layout:`, problems);
     return {
       index,
       level,
+      arena,
       elapsed: 0,
       elixirs: 0,        // pure elixirs brewed (gameplay arrives in later phases)
       score: 0,
@@ -308,9 +313,8 @@ export class Game {
 
   renderPlaying(ctx) {
     const s = this.session;
-    this.drawBackdrop(ctx);
-    centerText(ctx, `${s.level.name}`, CANVAS_W / 2, CANVAS_H / 2 - 20, font(34, 700), COLORS.brassLight);
-    centerText(ctx, 'The rig, nodes and alembics arrive in the next phases.', CANVAS_W / 2, CANVAS_H / 2 + 24, font(17), COLORS.inkDim);
+    s.arena.render(ctx, this.clock);
+    centerText(ctx, 'The rig and alembics arrive in the next phases.', CANVAS_W / 2, CANVAS_H - 40, font(15), COLORS.inkDim);
     // Temporary timer readout (the full HUD comes later).
     const warn = s.timeLeft <= 15;
     centerText(ctx, formatTime(s.timeLeft), CANVAS_W / 2, 40, font(28, 700), warn ? COLORS.danger : COLORS.brassLight);
@@ -327,6 +331,8 @@ export class Game {
       lines.push(`level ${s.level.id} "${s.level.name}"`);
       lines.push(`elapsed ${s.elapsed.toFixed(2)} s   left ${s.timeLeft.toFixed(2)} s`);
       lines.push(`elixirs ${s.elixirs}/${s.level.elixirsRequired}   score ${s.score}`);
+      const a = s.arena;
+      lines.push(`arena: ${a.obstacles.length} obstacles, ${a.nodes.length} nodes, ${a.chargingPads.length} pads, ${a.weightLanes.length} lanes`);
     }
     const m = this.input.mouse;
     lines.push(`mouse ${m.inside ? `${Math.round(m.x)}, ${Math.round(m.y)}` : 'outside'}${m.down ? '  (down)' : ''}`);

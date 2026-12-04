@@ -49,6 +49,20 @@ export const FONT_FAMILY = 'Georgia, "Palatino Linotype", "Book Antiqua", serif'
 /** Canvas font string, e.g. font(24, 700). */
 export const font = (size, weight = 400) => `${weight} ${size}px ${FONT_FAMILY}`;
 
+// -------------------------------------------------------------------- arena
+// The attic fills the canvas: a sloped roof band along the top, thin wall
+// trims on the other sides; everything inside is the drivable floor.
+export const ARENA = {
+  ROOF_H: 72,                // px: slanted roof beams band (solid)
+  WALL: 16,                  // px: left / right / bottom wall trim (solid)
+  BOARD_H: 32,               // px: floorboard width
+  NODE_RADIUS: 30,           // px: alembic apparatus (solid circle)
+  DOCK_OFFSET: 64,           // px: default distance from a node to its docking pad
+  DOCK_RADIUS: 26,           // px: docking pad ring
+  PAD_RADIUS: 30,            // px: charging pad
+  PIPE_WIDTH: 9,             // px: copper pipe on the floor (decorative, drivable)
+};
+
 // --------------------------------------------------------------- rig physics
 // Units: pixels and seconds; angles in radians.
 export const RIG = {
