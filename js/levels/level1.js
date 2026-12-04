@@ -5,8 +5,10 @@
 // drivable floor is x 16–1008, y 72–624 (see ARENA in config.js).
 //
 //   obstacles     solid rectangles { type: 'crate' | 'workbench' | 'beam', x, y, w, h }
-//   nodes         { id, label, x, y, dock? } apparatus centre; the docking pad
-//                 defaults to ARENA.DOCK_OFFSET px below it
+//   nodes         { id, label, x, y, stage, next?, dock? } apparatus centre;
+//                 stage = the vapour fraction it processes (I, II, …), next =
+//                 the following node in the chain; the docking pad defaults
+//                 to ARENA.DOCK_OFFSET px below it
 //   pipes         { from, to, via? } decorative copper pipes between nodes
 //   chargingPads  { x, y, radius? }
 //   weightLanes   cuckoo-weight drop lanes (none in Level 1)
@@ -24,8 +26,8 @@ export default {
   spawn: { x: 140, y: 560, angle: -Math.PI / 2 },
 
   nodes: [
-    { id: 'A', label: 'North Still', x: 300, y: 220 },
-    { id: 'B', label: 'East Still', x: 740, y: 300 },
+    { id: 'A', label: 'North Still', x: 300, y: 220, stage: 1, next: 'B' },
+    { id: 'B', label: 'East Still', x: 740, y: 300, stage: 2 },
   ],
   pipes: [
     { from: 'A', to: 'B', via: [{ x: 520, y: 220 }, { x: 520, y: 300 }] },

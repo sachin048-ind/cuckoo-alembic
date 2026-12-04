@@ -16,13 +16,14 @@
 // A "session" holds everything for one attempt at one level; restarting
 // builds a fresh one. Gameplay systems join the session in later phases.
 
-import { CANVAS_W, CANVAS_H, COLORS, MAX_DT, HEAT, ARENA, BATTERY, font } from './config.js';
+import { CANVAS_W, CANVAS_H, COLORS, MAX_DT, HEAT, BATTERY, font } from './config.js';
 import { Input } from './input.js';
 import { Arena } from './arena.js';
 import { Rig } from './rig.js';
 import { Effects } from './effects.js';
 import { Flask } from './heat.js';
 import { DualBattery } from './battery.js';
+import { createNodes } from './node.js';
 import level1 from './levels/level1.js';
 import level2 from './levels/level2.js';
 
@@ -94,11 +95,16 @@ function createStates(g) {
         if (g.debug && I.wasPressed('debugWin')) { g.completeLevel(); return; }
         if (g.debug && I.wasPressed('debugLose')) { g.changeState(STATE.GAME_OVER, { reason: 'overheat' }); return; }
 
+        // E: dock at a node (inside its dock zone, slower than 40 px/s) or undock.
+        if (I.wasPressed('dock')) g.toggleDock();
+        const docked = !!s.dockedNode;
+        for (const n of s.nodes) n.canDock = !docked && n.dockableBy(s.rig);
+
         // Battery: Q swaps cells; driving / dashing drain the active cell;
         // a charging pad under the rig fills the inactive cell.
         if (I.wasPressed('swapCell')) s.battery.swap();
-        const throttle = I.isDown('throttle'), brake = I.isDown('brake');
-        const dashing = I.isDown('dash') && throttle && s.battery.canDash();
+        const throttle = !docked && I.isDown('throttle'), brake = !docked && I.isDown('brake');
+        const dashing = !docked && I.isDown('dash') && throttle && s.battery.canDash();
         s.battery.update(dt, {
           driving: throttle || brake,
           dashing,
@@ -114,7 +120,8 @@ function createStates(g) {
           power: s.battery.powerFactor(dashing),
         };
         s.dashing = dashing;
-        s.rig.update(dt, controls, s.arena, s.effects);
+        if (docked) s.rig.updateDocked(dt);          // driving is locked while docked
+        else s.rig.update(dt, controls, s.arena, s.effects);
         s.effects.update(dt);
 
         // Hard impacts jostle the carried flask (+HEAT.IMPACT_HEAT).
@@ -314,6 +321,8 @@ export class Game {
       rig: new Rig(level.spawn),
       flask: new Flask(),       // the flask the rig carries (heat system grows in its phase)
       battery: new DualBattery(),
+      nodes: createNodes(arena.nodes),   // AlembicNodes, linked I -> II -> …
+      dockedNode: null,
       dashing: false,
       effects: new Effects(),   // steam trail etc. (per session, so restarts start clean)
       elapsed: 0,
@@ -334,6 +343,27 @@ export class Game {
       .on('stall', () => say('STALLED: find a charging pad', COLORS.batteryEmpty))
       .on('recover', (cell) => say(`Power restored (cell ${cell})`, COLORS.batteryFull))
       .on('swapDenied', (why) => { if (why === 'empty') say(`Cell ${s.battery.inactiveCell} is empty`, COLORS.batteryEmpty); });
+  }
+
+  /** E: dock at the node whose zone the (slow) rig is in, or undock. */
+  toggleDock() {
+    const s = this.session;
+    if (s.dockedNode) {
+      s.dockedNode.docked = false;
+      s.dockedNode = null;
+      s.rig.undock();
+      return;
+    }
+    const node = s.nodes.find((n) => n.dockableBy(s.rig));
+    if (!node) {
+      const near = s.nodes.find((n) => n.inDockZone(s.rig.x, s.rig.y));
+      if (near) s.effects.floatText(s.rig.x, s.rig.y - 34, 'Too fast to dock', COLORS.batteryLow);
+      return;
+    }
+    node.docked = true;
+    node.canDock = false;
+    s.dockedNode = node;
+    s.rig.dockTo(node.dock, node.dockHeading);
   }
 
   /** True while the rig's centre is on a charging pad. */
@@ -376,6 +406,7 @@ export class Game {
   renderPlaying(ctx) {
     const s = this.session;
     s.arena.render(ctx, this.clock);
+    for (const n of s.nodes) n.draw(ctx, this.clock);   // stills, stage badges, dock glow
     s.effects.drawBelow(ctx);       // steam trail on the floor behind the rig
     s.rig.draw(ctx, this.clock);
     s.effects.drawAbove(ctx);       // impact sparks, floating texts
@@ -410,7 +441,7 @@ export class Game {
     for (const n of a.nodes) { ctx.beginPath(); ctx.arc(n.x, n.y, n.radius, 0, Math.PI * 2); ctx.stroke(); }
     ctx.setLineDash([4, 4]);
     ctx.strokeStyle = '#d0d0d0';
-    for (const n of a.nodes) { ctx.beginPath(); ctx.arc(n.dock.x, n.dock.y, ARENA.DOCK_RADIUS, 0, Math.PI * 2); ctx.stroke(); }
+    for (const n of s.nodes) { ctx.beginPath(); ctx.arc(n.dock.x, n.dock.y, n.dockRadius, 0, Math.PI * 2); ctx.stroke(); }
     for (const p of a.chargingPads) { ctx.beginPath(); ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2); ctx.stroke(); }
     ctx.strokeStyle = '#ff4aff';
     for (const l of a.weightLanes) { ctx.beginPath(); ctx.moveTo(l.x, l.y1); ctx.lineTo(l.x, l.y2); ctx.stroke(); }
@@ -444,6 +475,7 @@ export class Game {
       const r = s.rig;
       lines.push(`rig speed ${r.speed.toFixed(0)} px/s (fwd ${r.forwardSpeed.toFixed(0)}, drift ${r.sideSpeed.toFixed(0)})   heading ${(r.heading * 180 / Math.PI).toFixed(0)}°   puffs ${s.effects.puffs.length}`);
       lines.push(`flask ${s.flask.temp.toFixed(1)}° / ${HEAT.MAX}   impact cooldown ${r.impactCooldown.toFixed(2)} s`);
+      lines.push(`nodes ${s.nodes.map((n) => `${n.id}:${n.stageLabel}${n.next ? '→' + n.next.id : ''}${n.canDock ? '*' : ''}`).join(' ')}   docked ${s.dockedNode ? s.dockedNode.id : '—'}`);
       const b = s.battery;
       lines.push(`battery A ${b.cellA.toFixed(1)}  B ${b.cellB.toFixed(1)}  active ${b.activeCell}  swap cd ${b.swapCooldown.toFixed(2)}${s.dashing ? '  DASH' : ''}${b.charging ? '  CHARGING' : ''}${b.stalled ? '  STALLED' : ''}`);
       const a = s.arena;

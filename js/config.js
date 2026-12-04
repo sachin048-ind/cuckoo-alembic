@@ -81,12 +81,17 @@ export const RIG = {
   WALL_BOUNCE: 0.3,          // fraction of the into-wall speed bounced back
   WALL_SCRAPE: 0.15,         // fraction of the along-wall speed lost on contact
   OVERSPEED_DECEL: 320,      // px/s² back down to top speed after a dash ends
-  PARK_SPEED: 40,            // px/s: slower than this counts as parked
-  PARK_RADIUS: 34,           // px: distance to a node's pad to count as parked there
   STEAM_SPEED: 0.6,          // fraction of MAX_SPEED above which the chimney trails steam
   STEAM_INTERVAL: 0.045,     // s between steam puffs at full speed
 };
 
+
+// -------------------------------------------------------------------- nodes
+export const NODE = {
+  DOCK_ZONE_RADIUS: 34,      // px: E docks when the rig's centre is this close to the dock point
+  DOCK_MAX_SPEED: 40,        // px/s: and it is moving slower than this
+  SNAP_TIME: 0.15,           // s: the rig glides onto the dock point
+};
 
 // ------------------------------------------------------------------ battery
 // Two cells: dashes drain the active cell; the idle cell slowly recharges.

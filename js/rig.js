@@ -13,7 +13,7 @@
 // Collisions: circular hitbox (RIG.RADIUS) resolved against the arena, with a
 // little bounce off walls and scrape along them.
 
-import { RIG, HEAT, COLORS } from './config.js';
+import { RIG, HEAT, NODE, COLORS } from './config.js';
 import { resolveArenaCollisions } from './collision.js';
 
 export class Rig {
@@ -30,6 +30,40 @@ export class Rig {
     this.lastHits = [];
     this.impactCooldown = 0;
     this.jostle = null;        // set for one frame after a hard impact: { speed, x, y }
+    this.docked = false;       // locked at a node: no driving until undocked
+    this.snap = null;          // docking glide { fromX, fromY, fromH, toX, toY, toH, t }
+  }
+
+  // ---------------------------------------------------------- docking
+
+  /** Locks the rig to a dock point, gliding there over NODE.SNAP_TIME. */
+  dockTo(point, heading) {
+    this.docked = true;
+    this.vx = 0;
+    this.vy = 0;
+    this.steer = 0;
+    // Turn the short way round.
+    const dh = Math.atan2(Math.sin(heading - this.heading), Math.cos(heading - this.heading));
+    this.snap = { fromX: this.x, fromY: this.y, fromH: this.heading, toX: point.x, toY: point.y, toH: this.heading + dh, t: 0 };
+  }
+
+  undock() {
+    this.docked = false;
+    this.snap = null;
+  }
+
+  /** While docked: finish the snap glide; ignore all driving input. */
+  updateDocked(dt) {
+    this.jostle = null;
+    this.lastHits = [];
+    const s = this.snap;
+    if (!s) return;
+    s.t = Math.min(1, s.t + dt / NODE.SNAP_TIME);
+    const k = 1 - (1 - s.t) ** 3;                 // ease-out
+    this.x = s.fromX + (s.toX - s.fromX) * k;
+    this.y = s.fromY + (s.toY - s.fromY) * k;
+    this.heading = s.fromH + (s.toH - s.fromH) * k;
+    if (s.t >= 1) this.snap = null;
   }
 
   get radius() { return RIG.RADIUS; }
