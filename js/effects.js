@@ -1,12 +1,14 @@
-// effects.js — short-lived visual effects: steam puffs (the rig's chimney
-// trail), impact sparks and floating texts. Screen shake and fades join later.
+// effects.js — short-lived visual effects:
+//   steam puffs (rig chimney, condensing stills, vents), impact sparks,
+//   floating texts and big popups, screen shake (weights), the heat-haze
+//   shimmer around an overheating flask, and StateFade (fades between states).
+// Bubbling flasks and glowing coils are drawn by rig.js / node.js.
 //
 // Puffs are drawn under the rig (drawBelow) so the trail sits on the floor
 // behind it.
 
-import { font } from './config.js';
+import { FX, font } from './config.js';
 
-const MAX_PUFFS = 160;   // hard cap so a long dash can never flood the frame
 
 export class Effects {
   constructor() { this.reset(); }
@@ -16,6 +18,25 @@ export class Effects {
     this.sparks = [];
     this.texts = [];
     this.popups = [];
+    this.shakeTime = 0;       // s of shake left
+    this.shakeAmp = 0;        // px at the start of the shake
+    this.shakeDur = 1;
+  }
+
+  /** Screen shake: `amp` px, fading out over `duration` s (strongest wins). */
+  shake(amp, duration = 0.3) {
+    if (amp < this.shakeAmp * (this.shakeTime / this.shakeDur)) return;
+    this.shakeAmp = amp;
+    this.shakeTime = duration;
+    this.shakeDur = duration;
+  }
+
+  /** Offsets the WORLD drawing (call inside ctx.save(); the HUD isn't shaken). */
+  applyShake(ctx) {
+    if (this.shakeTime <= 0) return;
+    const k = this.shakeTime / this.shakeDur;
+    const a = this.shakeAmp * k * k;
+    ctx.translate((Math.random() * 2 - 1) * a, (Math.random() * 2 - 1) * a);
   }
 
   /**
@@ -32,7 +53,7 @@ export class Effects {
    * little (hot steam) and fades over `life` seconds.
    */
   steam(x, y, vx = 0, vy = 0, { life = 0.9, size = 5, grow = 16 } = {}) {
-    if (this.puffs.length >= MAX_PUFFS) this.puffs.shift();
+    if (this.puffs.length >= FX.MAX_PUFFS) this.puffs.shift();
     this.puffs.push({ x, y, vx, vy, age: 0, life, size, grow, spin: Math.random() * Math.PI });
   }
 
@@ -50,6 +71,7 @@ export class Effects {
   }
 
   update(dt) {
+    this.shakeTime = Math.max(0, this.shakeTime - dt);
     for (const s of this.sparks) { s.age += dt; s.x += s.vx * dt; s.y += s.vy * dt; s.vx *= Math.exp(-4 * dt); s.vy *= Math.exp(-4 * dt); }
     this.sparks = this.sparks.filter((s) => s.age < s.life);
     for (const t of this.texts) { t.age += dt; t.y -= 32 * dt; }
@@ -131,5 +153,58 @@ export class Effects {
       ctx.fillText(p.text, 0, 0);
       ctx.restore();
     });
+  }
+}
+
+/**
+ * Heat haze around the rig: wavy, rising shimmer lines (strength 0..1 from
+ * 70° up) and, in the warning zone, a pulsing red glow at the screen edges.
+ */
+export function drawHeatHaze(ctx, rig, strength, warning, time) {
+  if (strength <= 0) return;
+  ctx.save();
+  for (let i = 0; i < 5; i++) {
+    const phase = (time * 0.9 + i / 5) % 1;            // each line rises and fades
+    const y = rig.y - 14 - phase * 46;
+    ctx.globalAlpha = strength * 0.35 * Math.sin(phase * Math.PI);
+    ctx.strokeStyle = warning ? '#ffb090' : '#fff1d8';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    for (let x = -18; x <= 18; x += 3) {
+      const wy = y + Math.sin(x * 0.35 + time * 9 + i) * 2.2;
+      if (x === -18) ctx.moveTo(rig.x + x, wy); else ctx.lineTo(rig.x + x, wy);
+    }
+    ctx.stroke();
+  }
+  if (warning) {
+    const w = ctx.canvas.width, h = ctx.canvas.height;
+    const g = ctx.createRadialGradient(w / 2, h / 2, h * 0.45, w / 2, h / 2, w * 0.7);
+    g.addColorStop(0, 'rgba(255, 60, 20, 0)');
+    g.addColorStop(1, `rgba(255, 60, 20, ${0.12 + Math.sin(time * 6) * 0.06})`);
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
+  }
+  ctx.restore();
+}
+
+/**
+ * Fade transition between game states: a full-screen colour that starts at
+ * opacity `from` and clears over `duration` (ease-out). Lives on the Game, so
+ * it survives the session being rebuilt.
+ */
+export class StateFade {
+  constructor() { this.fade = null; }
+  start(duration = 0.4, { from = 1, color = '#0b0705' } = {}) { this.fade = { t: 0, duration, from, color }; }
+  update(dt) { if (this.fade && (this.fade.t += dt) >= this.fade.duration) this.fade = null; }
+  get active() { return !!this.fade; }
+  draw(ctx) {
+    if (!this.fade) return;
+    const k = 1 - this.fade.t / this.fade.duration;
+    ctx.save();
+    ctx.globalAlpha = this.fade.from * k * k;
+    ctx.fillStyle = this.fade.color;
+    ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+    ctx.restore();
   }
 }

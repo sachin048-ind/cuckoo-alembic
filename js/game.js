@@ -16,19 +16,20 @@
 // A "session" holds everything for one attempt at one level; restarting
 // builds a fresh one. Gameplay systems join the session in later phases.
 
-import { CANVAS_W, CANVAS_H, COLORS, MAX_DT, HEAT, BATTERY, ELIXIR, WEIGHTS, STALL_LOSE_TIME, SCORE, font } from './config.js';
+import { CANVAS_W, CANVAS_H, COLORS, MAX_DT, HEAT, BATTERY, ELIXIR, WEIGHTS, STALL_LOSE_TIME, SCORE, FX, font } from './config.js';
 import { Input } from './input.js';
 import { Arena } from './arena.js';
 import { Rig } from './rig.js';
-import { Effects } from './effects.js';
+import { Effects, StateFade, drawHeatHaze } from './effects.js';
 import { Flask } from './heat.js';
 import { DualBattery } from './battery.js';
-import { sfx } from './audio.js';
+import { sfx, setMuted, isMuted } from './audio.js';
 import { buildHudView, drawHud, VENT_VALVE } from './hud.js';
 import { Tips, drawTipBanner } from './tips.js';
 import { createWeights } from './weights.js';
 import { ScoreManager, evaluateLevel, runStars } from './scoring.js';
-import { loadBest, saveBest } from './storage.js';
+import { loadBest, saveBest, loadMuted, saveMuted } from './storage.js';
+import { TuningPanel } from './tuning.js';
 import { circleCircleContact, applyContact } from './collision.js';
 import { createNodes, toRoman } from './node.js';
 import { Pendulum, drawPendulumPanel, GRADE } from './pendulum.js';
@@ -72,7 +73,7 @@ function createStates(g) {
           const text = b ? `Level ${L.id} best: ${b.score}  ${'★'.repeat(b.stars)}${'☆'.repeat(3 - b.stars)}` : `Level ${L.id}: not completed yet`;
           centerText(ctx, text, CANVAS_W / 2, 440 + i * 28, font(17), b ? COLORS.brassLight : COLORS.inkDim);
         });
-        centerText(ctx, 'R: instant start  ·  P: pause  ·  F3: debug  ·  F4: hitboxes', CANVAS_W / 2, 560, font(15), COLORS.inkDim);
+        centerText(ctx, 'R: instant start  ·  P: pause  ·  M: mute  ·  F2: tuning  ·  F3: debug  ·  F4: hitboxes', CANVAS_W / 2, 560, font(15), COLORS.inkDim);
       },
       exit() {},
     },
@@ -133,6 +134,7 @@ function createStates(g) {
         if (condense) {
           condense.update(dt);
           if (I.wasPressed('condense') && g.strike(condense)) return;   // true = game over
+          if (!condense.complete) g.emitNodeSteam(s.dockedNode, dt);
         }
 
         // Battery: Q swaps cells; driving / dashing drain the active cell;
@@ -174,6 +176,11 @@ function createStates(g) {
 
         // Hard impacts: sparks always; +HEAT.IMPACT_HEAT if a batch is aboard.
         const hit = s.rig.jostle;
+        s.sparkCooldown = Math.max(0, s.sparkCooldown - dt);
+        if (!hit && s.sparkCooldown <= 0) {           // medium knocks: a few sparks, no heat
+          const knock = s.rig.lastHits.find((h) => h.impact >= FX.SCRAPE_SPARK_SPEED);
+          if (knock) { s.effects.impactSparks(knock.x, knock.y, 5); s.sparkCooldown = FX.SCRAPE_SPARK_COOLDOWN; }
+        }
         if (hit) {
           s.effects.impactSparks(hit.x, hit.y);
           if (carrying) {
@@ -202,6 +209,15 @@ function createStates(g) {
           if (s.hissTimer <= 0) { sfx.hiss(); s.hissTimer = HEAT.HISS_INTERVAL; }
         } else s.hissTimer = 0;
 
+        s.rig.heat = carrying ? s.flask.temp / HEAT.MAX : 0;   // flask bubbles faster when hot
+
+        // Ambient clock: tick-tock every second, twice as fast near the end.
+        s.tickTimer -= dt;
+        if (s.tickTimer <= 0) {
+          sfx.tick(s.tickHigh = !s.tickHigh);
+          s.tickTimer = s.timeLeft <= FX.TICK_FAST_BELOW ? FX.TICK_FAST : FX.TICK_INTERVAL;
+        }
+
         s.elapsed += dt;
         if (s.timeLeft <= 0) g.changeState(STATE.GAME_OVER, { reason: 'time' });
       },
@@ -222,7 +238,7 @@ function createStates(g) {
         dim(ctx, 0.55);
         drawPanel(ctx, 337, 210, 350, 220);
         centerText(ctx, 'Paused', CANVAS_W / 2, 265, font(40, 700), COLORS.brassLight);
-        centerText(ctx, 'P: resume  ·  R: restart  ·  Esc: menu', CANVAS_W / 2, 340, font(17), COLORS.ink);
+        centerText(ctx, 'P: resume  ·  R: restart  ·  M: mute  ·  Esc: menu', CANVAS_W / 2, 340, font(17), COLORS.ink);
       },
       exit() {},
     },
@@ -236,6 +252,8 @@ function createStates(g) {
         g.run.results[s.index] = r;
         g.newBest = saveBest(s.level.id, r);   // localStorage (try/catch inside)
         g.best = loadBest();
+        sfx.levelComplete();
+        g.logRunSummary('complete');
       },
       update() {
         const I = g.input;
@@ -275,7 +293,7 @@ function createStates(g) {
 
     // -------------------------------------------------------- GAME_OVER
     [STATE.GAME_OVER]: {
-      enter({ reason = 'time' } = {}) { g.gameOverReason = reason; },
+      enter({ reason = 'time' } = {}) { g.gameOverReason = reason; sfx.gameOver(); g.logRunSummary(`lost: ${reason}`); },
       // Reasons: 'time' (clock hit 0), 'overheat' (every spare flask cracked),
       // 'stall' (both cells empty for STALL_LOSE_TIME seconds).
       update() {
@@ -309,6 +327,7 @@ function createStates(g) {
           stars: runStars(results),
           total: results.reduce((a, r) => a + (r?.score ?? 0), 0),
         };
+        sfx.fanfare();
       },
       update() {
         if (g.input.wasPressed('confirm', 'back')) g.changeState(STATE.MENU);
@@ -349,6 +368,9 @@ export class Game {
     this.best = loadBest();      // best score per level (localStorage)
     this.session = null;
     this.gameOverReason = null;
+    this.fade = new StateFade();   // fades between states (survives restarts)
+    this.tuning = new TuningPanel();   // F2 live-tuning sliders (DOM)
+    setMuted(loadMuted());         // M: mute, remembered in localStorage
 
     // F3 debug overlay
     this.debug = false;
@@ -397,6 +419,13 @@ export class Game {
   }
 
   changeState(name, params = {}) {
+    // Fade in the new screen, except between PLAYING and PAUSED. The end
+    // overlays fade from a lighter veil (the arena stays visible under them).
+    const pauseSwap = [this.stateName, name].every((n) => n === STATE.PLAYING || n === STATE.PAUSED);
+    if (this.stateName && !pauseSwap) {
+      const overlay = name === STATE.LEVEL_COMPLETE || name === STATE.GAME_OVER;
+      this.fade.start(FX.FADE_TIME, overlay ? { from: 0.7, color: name === STATE.GAME_OVER ? '#3a0a04' : '#fff3d0' } : {});
+    }
     this.state?.exit();
     this.stateName = name;
     this.state = this.states[name];
@@ -411,6 +440,9 @@ export class Game {
     const I = this.input;
     if (I.wasPressed('debug')) this.debug = !this.debug;
     if (I.wasPressed('debugHitboxes')) this.showHitboxes = !this.showHitboxes;
+    if (I.wasPressed('tuning')) this.tuning.toggle();
+    if (I.wasPressed('mute')) { setMuted(!isMuted()); saveMuted(isMuted()); }
+    this.fade.update(dt);
     if (I.wasPressed('restart')) this.restart();   // instant restart from any state
     else this.state.update(dt);
     I.endFrame();
@@ -420,6 +452,8 @@ export class Game {
     const ctx = this.ctx;
     ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
     this.state.render(ctx);
+    this.fade.draw(ctx);
+    if (isMuted()) drawMuteBadge(ctx);
     if (this.debug) this.renderDebug(ctx);
   }
 
@@ -435,12 +469,15 @@ export class Game {
       level,
       arena,
       rig: new Rig(level.spawn),
-      flask: new Flask({ spares: level.spares }),   // the flask carrying the batch
+      flask: new Flask({ spares: level.spares, scale: level.heatScale }),   // the flask carrying the batch
       tips: level.tips ? new Tips(level.tips) : null,   // Level 1 step-by-step banner
-      stats: { chimes: 0, vents: 0, swaps: 0, dashTime: 0, chargeTime: 0, weightHits: 0 },   // for tips and the run log
+      stats: { chimes: 0, grades: { PERFECT: 0, GOOD: 0, MISS: 0 }, vents: 0, swaps: 0, autoSwitches: 0, dashTime: 0, chargeTime: 0, weightHits: 0 },   // for tips and the run log
       weights: createWeights(level),     // CuckooWeight hazards (none in Level 1)
       battery: new DualBattery(level.startCharge ? { cellA: level.startCharge[0], cellB: level.startCharge[1] } : {}),
       hissTimer: 0,
+      sparkCooldown: 0,                  // medium-knock sparks
+      tickTimer: 0, tickHigh: false,     // ambient tick-tock
+      nodeSteamTimer: 0,                 // steam puffs from a condensing still
       stallTime: 0,                      // continuous seconds with both cells empty
       nodes: createNodes(arena.nodes),   // AlembicNodes, linked I -> II -> …
       get chain() { return this._chain ??= buildChain(this.nodes); },
@@ -464,8 +501,9 @@ export class Game {
   bindBatteryEvents(s) {
     const say = (text, color) => s.effects.floatText(s.rig.x, s.rig.y - 34, text, color);
     s.battery
-      .on('low', (cell) => say(`Cell ${cell} low!`, COLORS.batteryLow))
+      .on('low', (cell) => { say(`Cell ${cell} low!`, COLORS.batteryLow); sfx.lowBattery(); })
       .on('switch', (cell, reason) => {
+        if (reason === 'auto') s.stats.autoSwitches++;
         say(reason === 'auto' ? `Cell empty: switched to ${cell}` : `Cell ${cell}`, COLORS.brassLight);
         s.effects.popup('BATTERY SWAP', COLORS.batteryFull, { size: 28, life: 1.1 });
       })
@@ -529,9 +567,11 @@ export class Game {
     const color = { PERFECT: '#ffe27a', GOOD: '#8ee08a', MISS: '#ff6b4a' }[res.grade];
     const sign = res.purityDelta > 0 ? '+' : '';
     const pts = s.scoring.chime(res.grade);
+    sfx.chime(res.grade, pts.combo);               // pitch rises with the PERFECT combo
     s.effects.floatText(node.x, node.y - node.radius - 26,
       `${res.grade} ${pts.points >= 0 ? '+' : ''}${pts.points}${pts.multiplier > 1 ? ` x${pts.multiplier}` : ''} · ${sign}${res.purityDelta}%`, color);
     if (res.grade === GRADE.PERFECT) s.effects.popup('PERFECT CHIME', '#ffe27a');
+    s.stats.grades[res.grade]++;
     if (res.grade !== GRADE.MISS) s.stats.chimes++;
     if (res.grade === GRADE.MISS) {
       s.effects.floatText(s.rig.x, s.rig.y - 34, `+${res.heat}° impurity`, COLORS.heatHot);
@@ -600,6 +640,7 @@ export class Game {
     s.scoring.crack();
     s.effects.floatText(s.rig.x, s.rig.y - 60, `${SCORE.CRACK}`, COLORS.danger);
     s.effects.impactSparks(s.rig.x, s.rig.y, 24);
+    s.effects.shake(FX.SHAKE_CRACK, 0.5);
     s.effects.popup('FLASK CRACKED', COLORS.danger, { size: 38, life: 1.8 });
     s.effects.floatText(s.rig.x, s.rig.y - 40, last ? 'The last flask cracked!' : `Flask cracked! Batch lost · ${s.flask.spares} spare${s.flask.spares === 1 ? '' : 's'} left`, COLORS.danger);
     if (last) { this.changeState(STATE.GAME_OVER, { reason: 'overheat' }); return true; }
@@ -617,6 +658,11 @@ export class Game {
     for (const w of s.weights) {
       w.update(dt);
       if (w.events.warned) sfx.cuckoo();
+      if (w.events.landed) {                       // thud + a shake that fades with distance
+        sfx.thud();
+        const d = Math.hypot(rig.x - w.x, rig.y - w.y);
+        s.effects.shake(FX.SHAKE_LAND * Math.max(0.2, 1 - d / FX.SHAKE_LAND_RANGE), 0.3);
+      }
       if (w.events.landed && s.dockedNode && w.coversDock(s.dockedNode)) {
         this.forceUndock('A weight dropped on the dock: forced to undock!');
       }
@@ -648,6 +694,7 @@ export class Game {
     s.scoring.weightHit();
     sfx.clang();
     s.effects.impactSparks(rig.x, rig.y, 18);
+    s.effects.shake(FX.SHAKE_HIT, 0.4);
     s.effects.popup('STRUCK BY A WEIGHT', COLORS.copperLight, { size: 28, life: 1.2 });
     if (s.batch) {
       s.effects.floatText(rig.x, rig.y - 34, `+${WEIGHTS.HIT_HEAT}° · stunned`, COLORS.heatHot);
@@ -656,6 +703,19 @@ export class Game {
       s.effects.floatText(rig.x, rig.y - 34, 'Stunned!', COLORS.copperLight);
     }
     return false;
+  }
+
+  /** Steam puffs rising from a still's head (and coil) while it condenses. */
+  emitNodeSteam(node, dt) {
+    const s = this.session;
+    if ((s.nodeSteamTimer -= dt) > 0) return;
+    s.nodeSteamTimer = FX.NODE_STEAM_INTERVAL;
+    s.effects.steam(node.x + (Math.random() - 0.5) * 8, node.y - node.radius * 0.3,
+      (Math.random() - 0.5) * 24, -30 - Math.random() * 30, { life: 1.0, size: 4, grow: 14 });
+    if (Math.random() < 0.4) {
+      s.effects.steam(node.x + node.radius * 1.05, node.y - node.radius * 0.55,
+        (Math.random() - 0.5) * 16, -20 - Math.random() * 20, { life: 0.7, size: 3, grow: 8 });
+    }
   }
 
   /** Undock without the player pressing E (a weight landed on the dock). */
@@ -697,6 +757,31 @@ export class Game {
     this.result = null;
     this.session = this.createSession(index);
     this.changeState(STATE.PLAYING);
+    this.fade.start(0.3, { from: 0.8 });   // a quick blink so the reset reads as one
+  }
+
+  /**
+   * Level end (complete or lost): one summary block in the browser console,
+   * for balancing: time left, chimes per grade, cracks, swaps, weight hits.
+   */
+  logRunSummary(outcome) {
+    const s = this.session;
+    if (!s) return;
+    const st = s.stats, gr = st.grades;
+    const strikes = gr.PERFECT + gr.GOOD + gr.MISS;
+    const pct = (n) => (strikes ? Math.round((n / strikes) * 100) : 0);
+    const purities = s.elixirLog.map((e) => `${e.purity}%`).join(' ') || '—';
+    console.log([
+      `[Cuckoo Alembic] Level ${s.level.id} "${s.level.name}": ${outcome}`,
+      `  time left     ${s.timeLeft.toFixed(1)} s of ${s.level.timeLimit} s (played ${s.elapsed.toFixed(1)} s)`,
+      `  elixirs       ${s.elixirs}/${s.level.elixirsRequired} pure · batches ${purities}`,
+      `  chimes        PERFECT ${gr.PERFECT} (${pct(gr.PERFECT)}%) · GOOD ${gr.GOOD} (${pct(gr.GOOD)}%) · MISS ${gr.MISS} (${pct(gr.MISS)}%)`,
+      `  cracks        ${s.flask.cracks} (spares left ${s.flask.spares})`,
+      `  battery swaps ${st.swaps} (Q) + ${st.autoSwitches} auto · charging ${st.chargeTime.toFixed(1)} s · dashing ${st.dashTime.toFixed(1)} s`,
+      `  vents         ${st.vents}`,
+      `  weight hits   ${st.weightHits}`,
+      `  score         ${s.score}`,
+    ].join('\n'));
   }
 
   /** Forget the current run's level results (a new attempt from Level 1). */
@@ -724,6 +809,10 @@ export class Game {
 
   renderPlaying(ctx) {
     const s = this.session;
+    ctx.fillStyle = '#0b0705';                     // behind the world while it shakes
+    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+    ctx.save();
+    s.effects.applyShake(ctx);                     // weights shake the world, not the HUD
     s.arena.render(ctx, this.clock);
     for (const n of s.nodes) n.draw(ctx, this.clock);   // stills, stage badges, dock glow
     s.effects.drawBelow(ctx);       // steam trail on the floor behind the rig
@@ -732,6 +821,12 @@ export class Game {
     if (s.dockedNode?.condense) drawPendulumPanel(ctx, s.dockedNode.condense, s.dockedNode, this.clock);
     s.effects.drawAbove(ctx);       // impact sparks, floating texts
     if (this.showHitboxes) this.renderHitboxes(ctx);
+    ctx.restore();
+    // Heat haze: shimmer over the rig from FX.HAZE_FROM°, red screen edges in the warning zone.
+    if (s.batch) {
+      const haze = Math.min(1, (s.flask.temp - FX.HAZE_FROM) / (HEAT.WARN_AT - FX.HAZE_FROM));
+      drawHeatHaze(ctx, s.rig, haze, s.flask.warning, this.clock);
+    }
     // HUD (reads state only) and the big popups on top.
     drawHud(ctx, buildHudView(s, this.clock, this.input.mouse), this.clock);
     if (s.tips) drawTipBanner(ctx, s.tips.view());
@@ -802,7 +897,7 @@ export class Game {
       lines.push(`flask ${s.flask.temp.toFixed(1)}° / ${HEAT.MAX}  spares ${s.flask.spares}  vent cd ${s.flask.ventCooldown.toFixed(1)} s  impact cd ${r.impactCooldown.toFixed(2)} s`);
       lines.push(`nodes ${s.nodes.map((n) => `${n.id}:${n.stageLabel}${n.next ? '→' + n.next.id : ''}${n.canDock ? '*' : ''}`).join(' ')}   docked ${s.dockedNode ? s.dockedNode.id : '—'}`);
       const p = s.dockedNode?.condense;
-      if (p) lines.push(`pendulum ${(p.angle * 180 / Math.PI).toFixed(1)}° zone ${(p.chimeAngle * 180 / Math.PI).toFixed(0)}±${(p.halfWidth * 180 / Math.PI).toFixed(1)}° period ${p.period}s  chimes ${p.chimes.join(',') || '—'}  purity ${p.purity.toFixed(0)}  misses ${p.misses}`);
+      if (p) lines.push(`pendulum ${(p.angle * 180 / Math.PI).toFixed(1)}° zone ${(p.chimeAngle * 180 / Math.PI).toFixed(0)}±${(p.halfWidth * 180 / Math.PI).toFixed(1)}° period ${p.period.toFixed(2)}s  chimes ${p.chimes.join(',') || '—'}  purity ${p.purity.toFixed(0)}  misses ${p.misses}`);
       const bt = s.batch;
       lines.push(`batch ${bt ? `stage ${bt.stage}/${bt.totalStages} purity ${bt.purity.toFixed(0)}% next ${bt.nextNode?.id ?? '—'}` : '—'}   elixirs ${s.elixirLog.map((e) => `${e.grade}:${e.purity}`).join(' ') || '—'}`);
       if (s.weights.length) lines.push(`weights ${s.weights.map((w) => (w.type === 'swing' ? 'swing' : w.state)).join(' ')}   rig stun ${r.stun.toFixed(2)} invuln ${r.invuln.toFixed(2)}`);
@@ -955,4 +1050,17 @@ function buildBackdrop() {
   g.fillStyle = v;
   g.fillRect(0, 0, CANVAS_W, CANVAS_H);
   return c;
+}
+
+/** Small "muted" badge in the bottom wall strip (every state). */
+function drawMuteBadge(ctx) {
+  ctx.save();
+  ctx.font = font(12, 700);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = 'rgba(11, 7, 5, 0.75)';
+  ctx.fillRect(CANVAS_W / 2 - 58, CANVAS_H - 15, 116, 14);
+  ctx.fillStyle = COLORS.inkDim;
+  ctx.fillText('🔇 MUTED · M', CANVAS_W / 2, CANVAS_H - 8);
+  ctx.restore();
 }

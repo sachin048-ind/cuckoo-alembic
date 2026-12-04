@@ -9,10 +9,9 @@
 // Checks read session state and `s.stats` counters kept by game.js:
 //   chimes (PERFECT/GOOD strikes), vents, swaps (manual Q), dashTime, chargeTime.
 
-import { CANVAS_W, COLORS, font } from './config.js';
+import { CANVAS_W, COLORS, TIPS, font } from './config.js';
 
-const DONE_FLASH = 1.2;    // s the ✓ shows before the next tip
-const FINAL_TIME = 6;      // s the final tip stays up
+const { DONE_FLASH, FINAL_TIME } = TIPS;   // config.js
 
 /** Completion checks by tip id. */
 const CHECKS = {

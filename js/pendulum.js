@@ -1,6 +1,7 @@
 // pendulum.js — the condense mechanic, shown while the rig is docked.
 //
-// A pendulum swings across an arc:  angle(t) = AMPLITUDE · sin(2π t / period)
+// A pendulum swings across an arc:  angle = AMPLITUDE · sin(2π · phase), where
+// phase advances by dt / period (so the F2 period slider never makes it jump).
 // A CHIME ZONE (centre angle ± width/2) is highlighted on the arc. Pressing
 // SPACE grades the bob's distance from the zone centre:
 //   inside the inner PERFECT_SHARE of the zone  -> PERFECT  (+34 purity)
@@ -13,7 +14,7 @@
 //
 // Pendulum holds the state; drawPendulumPanel() draws the brass overlay.
 
-import { PENDULUM, COLORS, CANVAS_W, CANVAS_H, font } from './config.js';
+import { PENDULUM, LIVE, COLORS, CANVAS_W, CANVAS_H, font } from './config.js';
 import { toRoman } from './node.js';
 
 export const GRADE = Object.freeze({ PERFECT: 'PERFECT', GOOD: 'GOOD', MISS: 'MISS' });
@@ -28,11 +29,12 @@ export class Pendulum {
    */
   constructor({ stage = 1, period = PENDULUM.PERIOD, chimeAngle = PENDULUM.CHIME_ANGLE, chimeWidth = PENDULUM.CHIME_WIDTH } = {}) {
     this.stage = stage;
-    this.period = period;
+    this.basePeriod = period;  // as configured; the live period includes LIVE.PENDULUM_PERIOD
     this.amplitude = PENDULUM.AMPLITUDE;
     this.chimeAngle = chimeAngle;
-    this.chimeWidth = chimeWidth;
-    this.time = 0;
+    this.baseWidth = chimeWidth;
+    this.time = 0;             // s spent swinging
+    this.phase = 0;            // swings completed (fractional)
     this.chimes = [];          // grades of the chimes rung so far (PERFECT / GOOD)
     this.rawPurity = 0;        // running total of purity changes (may dip below 0)
     this.misses = 0;
@@ -47,12 +49,15 @@ export class Pendulum {
   /** Purity of this fraction, 0–100. */
   get purity() { return Math.max(0, Math.min(100, this.rawPurity)); }
 
-  get angle() { return this.amplitude * Math.sin((2 * Math.PI * this.time) / this.period); }
+  /** Live period and zone width (F2 multipliers applied). */
+  get period() { return this.basePeriod * LIVE.PENDULUM_PERIOD; }
+  get chimeWidth() { return this.baseWidth * LIVE.CHIME_WIDTH; }
+  get angle() { return this.amplitude * Math.sin(2 * Math.PI * this.phase); }
   get complete() { return this.chimes.length >= PENDULUM.CHIMES_PER_FRACTION; }
   get halfWidth() { return this.chimeWidth / 2; }
 
   update(dt) {
-    if (!this.complete) this.time += dt;
+    if (!this.complete) { this.time += dt; this.phase += dt / this.period; }
     this.lockout = Math.max(0, this.lockout - dt);
     if (this.lastResult) this.lastResult.age += dt;
     for (const r of this.rings) r.age += dt;

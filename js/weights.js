@@ -2,7 +2,9 @@
 // from the roof beams (Level 2).
 //
 // Two kinds, each with its OWN period and phase so the pattern rarely repeats
-// (unsynchronised: e.g. 2.3 s, 3.1 s, 3.7 s):
+// (unsynchronised: e.g. 2.3 s, 3.1 s, 3.7 s; set in LEVEL_TUNING, config.js).
+// Periods are scaled live by LIVE.WEIGHT_PERIOD (F2); the drop cycle is a
+// step-by-step state machine, so changing it never skips a warning:
 //
 //   drop    idle (raised) for `period`
 //           → WARNING (WARN_TIME): chain rattles, a shadow grows on the floor,
@@ -19,9 +21,10 @@
 //   x, y       current position of the weight on the floor plane
 //   events     one-frame flags set by update(): warned, landed
 
-import { WEIGHTS, ARENA, COLORS } from './config.js';
+import { WEIGHTS, LIVE, ARENA, COLORS } from './config.js';
 
 const STATE = { IDLE: 'idle', WARNING: 'warning', FALLING: 'falling', DROPPED: 'dropped', RAISING: 'raising' };
+const NEXT = { idle: 'warning', warning: 'falling', falling: 'dropped', dropped: 'raising', raising: 'idle' };
 
 export class CuckooWeight {
   /**
@@ -30,10 +33,11 @@ export class CuckooWeight {
    */
   constructor(def) {
     this.type = def.type ?? 'drop';
-    this.period = def.period;
+    this.basePeriod = def.period;
     this.phase = def.phase ?? 0;
     this.radius = def.radius ?? WEIGHTS.RADIUS;
-    this.time = this.phase;           // own clock, offset by the phase
+    this.time = this.phase;           // own clock (animation), offset by the phase
+    this.swing = 0;                   // swings completed (swing weights)
     this.events = { warned: false, landed: false };
     if (this.type === 'swing') {
       this.cx = def.cx;
@@ -51,6 +55,16 @@ export class CuckooWeight {
     this.state = STATE.IDLE;
     this.stateTime = 0;
     this.rattle = 0;
+    this.advance(this.phase);         // start `phase` seconds into the pattern
+    if (this.type === 'swing') this.swing = this.phase / this.period;
+  }
+
+  /** Idle time (drop) or full swing time (swing), with the F2 multiplier. */
+  get period() { return this.basePeriod * LIVE.WEIGHT_PERIOD; }
+
+  /** Length of each drop state, in order. */
+  stateLength(state) {
+    return { idle: this.period, warning: WEIGHTS.WARN_TIME, falling: WEIGHTS.FALL_TIME, dropped: this.down, raising: WEIGHTS.RAISE_TIME }[state];
   }
 
   /** Full drop cycle length. */
@@ -62,8 +76,20 @@ export class CuckooWeight {
 
   /** 0..1 progress through the current state (for the drawing). */
   get progress() {
-    const len = { idle: this.period, warning: WEIGHTS.WARN_TIME, falling: WEIGHTS.FALL_TIME, dropped: this.down, raising: WEIGHTS.RAISE_TIME }[this.state];
+    const len = this.stateLength(this.state);
     return len ? Math.min(1, this.stateTime / len) : 0;
+  }
+
+  /** Steps the drop cycle by dt, setting the one-frame events on the way. */
+  advance(dt) {
+    if (this.type === 'swing') return;
+    this.stateTime += dt;
+    for (let guard = 0; guard < 10 && this.stateTime >= this.stateLength(this.state); guard++) {
+      this.stateTime -= this.stateLength(this.state);
+      this.state = NEXT[this.state];
+      if (this.state === STATE.WARNING) this.events.warned = true;
+      if (this.state === STATE.FALLING) this.events.landed = true;
+    }
   }
 
   update(dt) {
@@ -71,29 +97,11 @@ export class CuckooWeight {
     this.events.landed = false;
     this.time += dt;
     if (this.type === 'swing') {
-      this.x = this.cx + this.amp * Math.sin((2 * Math.PI * this.time) / this.period);
+      this.swing += dt / this.period;
+      this.x = this.cx + this.amp * Math.sin(2 * Math.PI * this.swing);
       return;
     }
-    // Drop timeline from the weight's own clock.
-    let t = this.time % this.cycle;
-    const steps = [
-      [STATE.IDLE, this.period],
-      [STATE.WARNING, WEIGHTS.WARN_TIME],
-      [STATE.FALLING, WEIGHTS.FALL_TIME],
-      [STATE.DROPPED, this.down],
-      [STATE.RAISING, WEIGHTS.RAISE_TIME],
-    ];
-    let next = STATE.IDLE;
-    for (const [name, len] of steps) {
-      if (t < len) { next = name; break; }
-      t -= len;
-    }
-    if (next !== this.state) {
-      if (next === STATE.WARNING) this.events.warned = true;
-      if (next === STATE.FALLING || (next === STATE.DROPPED && this.state === STATE.WARNING)) this.events.landed = true;
-      this.state = next;
-    }
-    this.stateTime = t;
+    this.advance(dt);
     this.rattle = this.state === STATE.WARNING ? Math.sin(this.time * 70) * 2.5 : 0;
   }
 

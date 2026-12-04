@@ -120,7 +120,7 @@ export const HEAT = {
   IMPACT_SPEED: 140,         // px/s into a wall/obstacle that counts as a hard impact
   IMPACT_COOLDOWN: 0.25,     // s: one crash counts once (corners touch two surfaces)
   VENT_AMOUNT: 30,           // heat removed by venting (left-click the valve)
-  VENT_PURITY_COST: 10,      // purity points the batch loses per vent
+  VENT_PURITY_COST: 4,       // purity points the batch loses per vent
   VENT_COOLDOWN: 3,          // s between vents
   WARN_AT: 85,               // red warning: the flask shakes and hisses
   HISS_INTERVAL: 0.7,        // s between hisses while in the warning zone
@@ -142,7 +142,6 @@ export const PENDULUM = {
   MISS_PURITY: -15,          // impurity from a MISS (outside the zone)
   MISS_HEAT: 10,             // heat a MISS adds to the carried flask
   PRESS_LOCKOUT: 0.15,       // s after a press before SPACE counts again (no mashing)
-  FRACTIONS_PER_ELIXIR: 4,   // condensed fractions needed to finish one elixir
 };
 
 
@@ -204,9 +203,78 @@ export const STALL_LOSE_TIME = 10;
 
 
 // ------------------------------------------------------------------- levels
+// Per-level tuning. The level files (levels/*.js) hold only the layout
+// (positions, obstacles, pads); every timing / difficulty number is here.
+//   STILLS   per still id: PERIOD (s per pendulum swing), CHIME_ANGLE (rad,
+//            zone centre), CHIME_WIDTH (rad, narrow = hard)
+//   WEIGHTS  in the level's weight order: PERIOD (s idle / s per swing),
+//            PHASE (s head start, desynchronises them), DOWN (s a dropped
+//            weight stays down)
 export const LEVEL_TUNING = {
-  1: { TIME_LIMIT: 180, ELIXIRS_REQUIRED: 3, SPARES: 3 },   // guided intro
+  // Guided intro: slow swings, wide zones, no weights.
+  1: {
+    TIME_LIMIT: 105, ELIXIRS_REQUIRED: 3, SPARES: 3,
+    STILLS: {
+      A: { PERIOD: 2.4, CHIME_ANGLE: 0.25, CHIME_WIDTH: 0.55 },
+      B: { PERIOD: 2.2, CHIME_ANGLE: -0.3, CHIME_WIDTH: 0.52 },
+    },
+  },
   // Hard: 4-still chain, weights on every route. Cells start part-drained so
-  // even a perfect run must visit a charging pad.
-  2: { TIME_LIMIT: 240, ELIXIRS_REQUIRED: 5, SPARES: 3, START_CHARGE: [70, 50] },
+  // even a perfect run must visit a charging pad. Swings speed up and zones
+  // narrow stage by stage.
+  2: {
+    TIME_LIMIT: 240, ELIXIRS_REQUIRED: 5, SPARES: 3, START_CHARGE: [70, 50],
+    // × the HEAT rates: the stills run hotter and the attic is warm, so heat
+    // ratchets up stage by stage and has to be vented at the right moment.
+    HEAT_SCALE: { CONDENSE: 1.6, DASH: 1.5, COOLING: 0.7 },
+    STILLS: {
+      A: { PERIOD: 1.8, CHIME_ANGLE: 0.28, CHIME_WIDTH: 0.54 },
+      B: { PERIOD: 1.6, CHIME_ANGLE: -0.32, CHIME_WIDTH: 0.53 },
+      C: { PERIOD: 1.45, CHIME_ANGLE: 0.36, CHIME_WIDTH: 0.51 },
+      D: { PERIOD: 1.3, CHIME_ANGLE: -0.4, CHIME_WIDTH: 0.50 },
+    },
+    WEIGHTS: [
+      { PERIOD: 2.7, PHASE: 1.3, DOWN: 2.2 },   // far-left gate
+      { PERIOD: 2.3, PHASE: 0.2, DOWN: 2.6 },   // left gate
+      { PERIOD: 3.1, PHASE: 2.4, DOWN: 1.6 },   // centre gate
+      { PERIOD: 3.7, PHASE: 0.9, DOWN: 3.0 },   // right gate
+      { PERIOD: 4.1, PHASE: 3.3, DOWN: 1.8 },   // far-right gate
+      { PERIOD: 2.9, PHASE: 0.6 },              // swing (s per full swing)
+    ],
+  },
+};
+
+// F2 live-tuning multipliers (1 = as configured). The sliders change these
+// and the HEAT / BATTERY rates directly; nothing here is saved.
+export const LIVE = {
+  PENDULUM_PERIOD: 1,        // × every still's swing period
+  CHIME_WIDTH: 1,            // × every chime zone width
+  WEIGHT_PERIOD: 1,          // × every weight's idle time / swing period
+};
+
+// HUD thresholds and tip timings.
+export const HUD = {
+  TIMER_DANGER: 20,          // s: the timer turns red and pulses below this
+  HEAT_AMBER: 50,            // thermometer zones: green < 50 ≤ amber < WARN_AT ≤ red
+};
+export const TIPS = {
+  DONE_FLASH: 1.2,           // s the ✓ shows before the next tip
+  FINAL_TIME: 6,             // s the final tip stays up
+};
+
+// Feedback: screen shake, sparks, heat haze, fades and the ambient clock.
+export const FX = {
+  MAX_PUFFS: 160,         // hard cap on steam puffs so a long dash can never flood the frame
+  SHAKE_LAND: 6,          // px: a weight landing next to the rig (fades with distance)
+  SHAKE_LAND_RANGE: 500,  // px: beyond this a landing barely shakes
+  SHAKE_HIT: 10,          // px: struck by a weight
+  SHAKE_CRACK: 13,        // px: the flask cracks
+  SCRAPE_SPARK_SPEED: 70, // px/s into a wall: medium knocks throw a few sparks
+  SCRAPE_SPARK_COOLDOWN: 0.15,
+  NODE_STEAM_INTERVAL: 0.12, // s between steam puffs from a condensing still
+  HAZE_FROM: 70,          // ° flask heat where the shimmer starts (full at HEAT.WARN_AT)
+  FADE_TIME: 0.45,        // s: fade between states (none for pause)
+  TICK_INTERVAL: 1.0,     // s: tick-tock while playing
+  TICK_FAST: 0.5,         // s: under TICK_FAST_BELOW seconds left
+  TICK_FAST_BELOW: 20,
 };

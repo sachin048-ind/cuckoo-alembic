@@ -7,7 +7,7 @@
 //
 // Coordinates are canvas pixels; the drivable floor is x 16–1008, y 72–624.
 //   obstacles     solid rectangles { type: 'crate' | 'workbench' | 'beam', x, y, w, h }
-//   nodes         { id, label, x, y, stage, next?, period, chimeAngle, chimeWidth, dock? }
+//   nodes         { id, label, x, y, stage, next?, dock? } + timing from LEVEL_TUNING[1].STILLS
 //   pipes         { from, to, via? } decorative copper pipes between nodes
 //   chargingPads  { x, y, radius? }
 //   weightLanes   cuckoo-weight drop lanes (none here)
@@ -15,6 +15,7 @@
 //   tips          ordered tips { id, text, final? } (ids are checked in tips.js)
 
 import { LEVEL_TUNING } from '../config.js';
+import { withStillTiming } from './timing.js';
 
 export default {
   id: 1,
@@ -26,11 +27,11 @@ export default {
 
   spawn: { x: 140, y: 560, angle: -Math.PI / 2 },
 
-  nodes: [
-    // Easier timing than Level 2: slow swings (s) and wide chime zones (rad).
-    { id: 'A', label: 'North Still', x: 300, y: 220, stage: 1, next: 'B', period: 2.0, chimeAngle: 0.25, chimeWidth: 0.42 },
-    { id: 'B', label: 'East Still', x: 740, y: 300, stage: 2, period: 1.8, chimeAngle: -0.3, chimeWidth: 0.36 },
-  ],
+  // Easier timing than Level 2 (slow swings, wide zones): see config.js.
+  nodes: withStillTiming(LEVEL_TUNING[1], [
+    { id: 'A', label: 'North Still', x: 300, y: 220, stage: 1, next: 'B' },
+    { id: 'B', label: 'East Still', x: 740, y: 300, stage: 2 },
+  ]),
   pipes: [
     { from: 'A', to: 'B', via: [{ x: 520, y: 220 }, { x: 520, y: 300 }] },
   ],

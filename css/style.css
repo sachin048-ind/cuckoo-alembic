@@ -71,3 +71,32 @@ canvas {
 .brass-btn:hover { filter: brightness(1.08); }
 .brass-btn:active { transform: translateY(2px); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), 0 1px 0 #5a3e12; }
 .brass-btn:focus-visible { outline: 2px solid var(--brass-light); outline-offset: 3px; }
+
+/* F2 live-tuning panel (balancing aid): fixed to the right of the window. */
+.tuning-panel {
+  position: fixed;
+  top: 12px;
+  right: 12px;
+  z-index: 10;
+  width: 280px;
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 2px solid var(--brass);
+  background: rgba(28, 18, 12, 0.94);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
+  font-size: 13px;
+}
+.tuning-panel[hidden] { display: none; }
+.tuning-panel h2 { margin: 0 0 6px; font-size: 16px; color: var(--brass-light); }
+.tuning-panel h3 { margin: 10px 0 4px; font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--brass); }
+.tuning-row { display: grid; grid-template-columns: 1fr 100px 48px; align-items: center; gap: 6px; margin: 3px 0; }
+.tuning-row input { width: 100%; accent-color: var(--brass); }
+.tuning-row output { text-align: right; font-variant-numeric: tabular-nums; color: var(--brass-light); }
+.tuning-buttons { display: flex; gap: 8px; margin-top: 10px; }
+.tuning-buttons button {
+  flex: 1; padding: 5px 8px; border-radius: 6px; border: 1px solid #7a5a1e;
+  background: var(--brass); color: #2b1a0c; font: 700 13px var(--font-ui); cursor: pointer;
+}
+.tuning-buttons button:focus-visible { outline: 2px solid var(--brass-light); outline-offset: 2px; }

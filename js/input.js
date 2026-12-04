@@ -29,7 +29,9 @@ export const KEY_BINDINGS = {
   pause: ['KeyP'],
   back: ['Escape'],                    // menu from pause / briefing / end screens (pauses while playing)
   restart: ['KeyR'],                   // instant restart
+  mute: ['KeyM'],                      // toggle sound (remembered)
   confirm: ['Enter', 'NumpadEnter'],
+  tuning: ['F2'],                      // live-tuning panel (balancing aid)
   debug: ['F3'],
   debugHitboxes: ['F4'],               // draw every hitbox
   debugWin: ['F6'],                    // debug shortcuts (only while F3 is open)
@@ -37,7 +39,7 @@ export const KEY_BINDINGS = {
 };
 
 // Browser defaults to suppress: arrow/space page scrolling, F3 "find next".
-const PREVENT_DEFAULT = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'F3', 'F4', 'F6', 'F7']);
+const PREVENT_DEFAULT = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'F2', 'F3', 'F4', 'F6', 'F7']);
 
 // ==========================================================================
 // Mouse
@@ -135,6 +137,8 @@ export class Input {
     this.mouse = new Mouse(canvas);
 
     target.addEventListener('keydown', (e) => {
+      // A focused slider (F2 panel) keeps its arrow keys; F2 itself still toggles.
+      if (e.target?.tagName === 'INPUT' && e.code !== 'F2') return;
       if (PREVENT_DEFAULT.has(e.code)) e.preventDefault();
       const actions = this.codeToActions.get(e.code);
       if (!actions) return;

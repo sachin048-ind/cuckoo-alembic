@@ -16,7 +16,13 @@
 import { HEAT } from './config.js';
 
 export class Flask {
-  constructor({ spares = HEAT.SPARES } = {}) {
+  /**
+   * @param spares  spare flasks for the level
+   * @param scale   per-level multipliers on the HEAT rates { CONDENSE, DASH, COOLING }
+   *                (LEVEL_TUNING[n].HEAT_SCALE; 1 = as in HEAT, so the F2 sliders still apply)
+   */
+  constructor({ spares = HEAT.SPARES, scale = null } = {}) {
+    this.scale = { CONDENSE: 1, DASH: 1, COOLING: 1, ...scale };
     this.temp = HEAT.START;
     this.spares = spares;
     this.ventCooldown = 0;
@@ -43,10 +49,10 @@ export class Flask {
   update(dt, { carrying = false, condensing = false, dashing = false } = {}, now = 0) {
     this.ventCooldown = Math.max(0, this.ventCooldown - dt);
     let rate = 0;
-    if (carrying && condensing) rate += HEAT.CONDENSE_RATE;
-    if (carrying && dashing) rate += HEAT.DASH_RATE;
+    if (carrying && condensing) rate += HEAT.CONDENSE_RATE * this.scale.CONDENSE;
+    if (carrying && dashing) rate += HEAT.DASH_RATE * this.scale.DASH;
     if (rate > 0) return this.addHeat(rate * dt, now);
-    this.temp = Math.max(HEAT.START, this.temp - HEAT.COOLING * dt);
+    this.temp = Math.max(HEAT.START, this.temp - HEAT.COOLING * this.scale.COOLING * dt);
     return false;
   }
 

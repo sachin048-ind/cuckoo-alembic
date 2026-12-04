@@ -13,7 +13,7 @@
 // drawHud(ctx, view, time) only draws that snapshot. Big floating popups
 // ("PERFECT CHIME", "+PURE ELIXIR"…) live in effects.js.
 
-import { CANVAS_W, CANVAS_H, COLORS, HEAT, BATTERY, STALL_LOSE_TIME, font } from './config.js';
+import { CANVAS_W, CANVAS_H, COLORS, HEAT, BATTERY, STALL_LOSE_TIME, HUD, font } from './config.js';
 import { toRoman } from './node.js';
 
 // ------------------------------------------------------------- layout
@@ -26,8 +26,7 @@ const BATCH = { x: 76, y: CANVAS_H - 70, w: 300, h: 62 };   // batch panel
 /** The VENT valve (left-click target), at the bottom of the heat column. */
 export const VENT_VALVE = { x: RIGHT.x + RIGHT.w / 2, y: RIGHT.y + RIGHT.h - 34, r: 20 };
 
-const TIMER_DANGER = 20;     // s: the timer turns red and pulses below this
-const HEAT_AMBER = 50;       // thermometer zones: green < 50 ≤ amber < WARN_AT ≤ red
+const { TIMER_DANGER, HEAT_AMBER } = HUD;   // config.js
 
 const pad2 = (n) => String(n).padStart(2, '0');
 const mmss = (sec) => { const t = Math.max(0, Math.ceil(sec)); return `${pad2(Math.floor(t / 60))}:${pad2(t % 60)}`; };
