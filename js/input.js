@@ -31,12 +31,13 @@ export const KEY_BINDINGS = {
   restart: ['KeyR'],                   // instant restart
   confirm: ['Enter', 'NumpadEnter'],
   debug: ['F3'],
+  debugHitboxes: ['F4'],               // draw every hitbox
   debugWin: ['F6'],                    // debug shortcuts (only while F3 is open)
   debugLose: ['F7'],
 };
 
 // Browser defaults to suppress: arrow/space page scrolling, F3 "find next".
-const PREVENT_DEFAULT = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'F3', 'F6', 'F7']);
+const PREVENT_DEFAULT = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'F3', 'F4', 'F6', 'F7']);
 
 // ==========================================================================
 // Mouse

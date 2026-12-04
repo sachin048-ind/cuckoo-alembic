@@ -78,7 +78,7 @@ export const RIG = {
   TURN_RATE: 3.0,            // rad/s at or above TURN_FULL_SPEED
   TURN_FULL_SPEED: 140,      // px/s: below this, steering scales down with speed
   STEER_VISUAL: 0.45,        // rad: front-wheel angle drawn at full steer
-  WALL_BOUNCE: 0.35,         // fraction of the into-wall speed bounced back
+  WALL_BOUNCE: 0.3,          // fraction of the into-wall speed bounced back
   WALL_SCRAPE: 0.15,         // fraction of the along-wall speed lost on contact
   DASH_SPEED: 520,           // px/s burst (dash arrives with the battery phase)
   DASH_TIME: 0.22,           // s
@@ -115,6 +115,9 @@ export const HEAT = {
   VENT_COOLDOWN: 2.5,        // s before the same flask can vent again
   VENT_PURITY_COST: 0.08,    // venting loses some vapour: purity × (1 − cost)
   WARN_AT: 70,               // flask glows and alarms
+  IMPACT_HEAT: 8,            // jostling: added to the carried flask by a hard impact
+  IMPACT_SPEED: 140,         // px/s into a wall/obstacle that counts as a hard impact
+  IMPACT_COOLDOWN: 0.25,     // s: one crash counts once (corners touch two surfaces)
 };
 
 // ---------------------------------------------------------------- pendulum

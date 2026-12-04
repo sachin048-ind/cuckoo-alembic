@@ -16,11 +16,12 @@
 // A "session" holds everything for one attempt at one level; restarting
 // builds a fresh one. Gameplay systems join the session in later phases.
 
-import { CANVAS_W, CANVAS_H, COLORS, MAX_DT, font } from './config.js';
+import { CANVAS_W, CANVAS_H, COLORS, MAX_DT, HEAT, ARENA, font } from './config.js';
 import { Input } from './input.js';
 import { Arena } from './arena.js';
 import { Rig } from './rig.js';
 import { Effects } from './effects.js';
+import { Flask } from './heat.js';
 import level1 from './levels/level1.js';
 import level2 from './levels/level2.js';
 
@@ -54,7 +55,7 @@ function createStates(g) {
         if (Math.floor(g.clock * 1.6) % 2 === 0) {
           centerText(ctx, 'Press ENTER', CANVAS_W / 2, 360, font(28, 700), COLORS.brassLight);
         }
-        centerText(ctx, 'R: instant start  ·  P: pause  ·  F3: debug', CANVAS_W / 2, 560, font(15), COLORS.inkDim);
+        centerText(ctx, 'R: instant start  ·  P: pause  ·  F3: debug  ·  F4: hitboxes', CANVAS_W / 2, 560, font(15), COLORS.inkDim);
       },
       exit() {},
     },
@@ -100,6 +101,15 @@ function createStates(g) {
         };
         s.rig.update(dt, controls, s.arena, s.effects);
         s.effects.update(dt);
+
+        // Hard impacts jostle the carried flask (+HEAT.IMPACT_HEAT).
+        s.flask.update(dt);
+        const hit = s.rig.jostle;
+        if (hit) {
+          s.effects.impactSparks(hit.x, hit.y);
+          s.effects.floatText(s.rig.x, s.rig.y - 30, `+${HEAT.IMPACT_HEAT}° jostled`, COLORS.heatHot);
+          if (s.flask.addHeat(HEAT.IMPACT_HEAT, g.clock)) { g.changeState(STATE.GAME_OVER, { reason: 'overheat' }); return; }
+        }
 
         s.elapsed += dt;
         if (s.timeLeft <= 0) g.changeState(STATE.GAME_OVER, { reason: 'time' });
@@ -204,6 +214,7 @@ export class Game {
 
     // F3 debug overlay
     this.debug = false;
+    this.showHitboxes = false;   // F4
     this.fps = 0;
     this.fpsFrames = 0;
     this.fpsTimer = 0;
@@ -261,6 +272,7 @@ export class Game {
     this.lastDt = dt;
     const I = this.input;
     if (I.wasPressed('debug')) this.debug = !this.debug;
+    if (I.wasPressed('debugHitboxes')) this.showHitboxes = !this.showHitboxes;
     if (I.wasPressed('restart')) this.restart();   // instant restart from any state
     else this.state.update(dt);
     I.endFrame();
@@ -285,6 +297,7 @@ export class Game {
       level,
       arena,
       rig: new Rig(level.spawn),
+      flask: new Flask(),       // the flask the rig carries (heat system grows in its phase)
       effects: new Effects(),   // steam trail etc. (per session, so restarts start clean)
       elapsed: 0,
       elixirs: 0,        // pure elixirs brewed (gameplay arrives in later phases)
@@ -329,9 +342,55 @@ export class Game {
     s.arena.render(ctx, this.clock);
     s.effects.drawBelow(ctx);       // steam trail on the floor behind the rig
     s.rig.draw(ctx, this.clock);
+    s.effects.drawAbove(ctx);       // impact sparks, floating texts
+    if (this.showHitboxes) this.renderHitboxes(ctx);
+    // Temporary flask readout (the full HUD comes later).
+    const f = s.flask;
+    centerText(ctx, `Flask ${Math.round(f.temp)}°`, CANVAS_W - 110, 40, font(20, 700), f.warning ? COLORS.danger : COLORS.ink);
     // Temporary timer readout (the full HUD comes later).
     const warn = s.timeLeft <= 15;
     centerText(ctx, formatTime(s.timeLeft), CANVAS_W / 2, 40, font(28, 700), warn ? COLORS.danger : COLORS.brassLight);
+  }
+
+  /**
+   * F4: every hitbox. Floor bounds (blue), obstacle rects (red), node
+   * apparatus circles (orange), docking pads and charging pads (dashed,
+   * not solid), weight lanes (magenta), the rig circle (green) and this
+   * frame's contact normals (yellow).
+   */
+  renderHitboxes(ctx) {
+    const s = this.session;
+    if (!s) return;
+    const a = s.arena, r = s.rig;
+    ctx.save();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#4aa8ff';
+    ctx.strokeRect(a.bounds.x, a.bounds.y, a.bounds.w, a.bounds.h);
+    ctx.strokeStyle = '#ff4a4a';
+    ctx.fillStyle = 'rgba(255, 74, 74, 0.15)';
+    for (const o of a.obstacles) { ctx.fillRect(o.x, o.y, o.w, o.h); ctx.strokeRect(o.x, o.y, o.w, o.h); }
+    ctx.strokeStyle = '#ffa04a';
+    for (const n of a.nodes) { ctx.beginPath(); ctx.arc(n.x, n.y, n.radius, 0, Math.PI * 2); ctx.stroke(); }
+    ctx.setLineDash([4, 4]);
+    ctx.strokeStyle = '#d0d0d0';
+    for (const n of a.nodes) { ctx.beginPath(); ctx.arc(n.dock.x, n.dock.y, ARENA.DOCK_RADIUS, 0, Math.PI * 2); ctx.stroke(); }
+    for (const p of a.chargingPads) { ctx.beginPath(); ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2); ctx.stroke(); }
+    ctx.strokeStyle = '#ff4aff';
+    for (const l of a.weightLanes) { ctx.beginPath(); ctx.moveTo(l.x, l.y1); ctx.lineTo(l.x, l.y2); ctx.stroke(); }
+    ctx.setLineDash([]);
+    ctx.strokeStyle = '#4aff6a';
+    ctx.beginPath(); ctx.arc(r.x, r.y, r.radius, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(r.x, r.y); ctx.lineTo(r.x + Math.cos(r.heading) * r.radius, r.y + Math.sin(r.heading) * r.radius); ctx.stroke();
+    ctx.strokeStyle = '#ffe94a';
+    for (const h of r.lastHits) {
+      ctx.beginPath(); ctx.moveTo(h.x, h.y); ctx.lineTo(h.x + h.nx * 22, h.y + h.ny * 22); ctx.stroke();
+    }
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '12px ui-monospace, Consolas, monospace';
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'bottom';
+    ctx.fillText('F4 hitboxes: solid = obstacles / nodes / bounds, dashed = pads (not solid)', CANVAS_W - 22, CANVAS_H - 22);
+    ctx.restore();
   }
 
   /** F3 overlay: FPS, frame time, state and key session variables. */
@@ -347,6 +406,7 @@ export class Game {
       lines.push(`elixirs ${s.elixirs}/${s.level.elixirsRequired}   score ${s.score}`);
       const r = s.rig;
       lines.push(`rig speed ${r.speed.toFixed(0)} px/s (fwd ${r.forwardSpeed.toFixed(0)}, drift ${r.sideSpeed.toFixed(0)})   heading ${(r.heading * 180 / Math.PI).toFixed(0)}°   puffs ${s.effects.puffs.length}`);
+      lines.push(`flask ${s.flask.temp.toFixed(1)}° / ${HEAT.MAX}   impact cooldown ${r.impactCooldown.toFixed(2)} s`);
       const a = s.arena;
       lines.push(`arena: ${a.obstacles.length} obstacles, ${a.nodes.length} nodes, ${a.chargingPads.length} pads, ${a.weightLanes.length} lanes`);
     }

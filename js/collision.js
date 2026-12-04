@@ -1,9 +1,36 @@
-// collision.js — circle-based collision against the arena.
+// collision.js — circle-vs-rect and circle-vs-circle tests and resolution.
 //
 // Moving things (the rig, later the cuckoo weights) are circles. The arena is
 // rectangles (obstacles), circles (alembic apparatus) and the floor bounds.
-// Each resolver pushes the circle out along the contact normal and returns
-// that normal, so the caller can bounce / scrape its velocity.
+//
+// Tests return a contact { nx, ny, depth }: the normal points AWAY from the
+// thing hit, along the direction of MINIMUM penetration (closest point on a
+// rect; the nearest side if the centre is inside it), and depth is how far
+// to push out. Resolution then:
+//   - pushes the circle out by depth along the normal
+//   - kills the velocity into the surface and bounces back `bounce` of it
+//     (0.3 by default: a small bounce), optionally scraping some of the
+//     along-surface velocity
+//   - reports the impact speed (velocity into the surface) to the caller,
+//     e.g. so hard crashes can jostle the flask
+
+export const DEFAULT_BOUNCE = 0.3;
+
+/**
+ * Applies a contact to a body { x, y, vx, vy }: push out, then reflect the
+ * into-surface velocity by `bounce` and keep (1 − scrape) of the rest.
+ * Returns the impact speed (≥ 0), or 0 if it was moving away already.
+ */
+export function applyContact(body, c, bounce = DEFAULT_BOUNCE, scrape = 0) {
+  body.x += c.nx * c.depth;
+  body.y += c.ny * c.depth;
+  const vn = body.vx * c.nx + body.vy * c.ny;          // < 0: moving into the surface
+  if (vn >= 0) return 0;
+  const tx = body.vx - vn * c.nx, ty = body.vy - vn * c.ny;
+  body.vx = tx * (1 - scrape) - vn * bounce * c.nx;
+  body.vy = ty * (1 - scrape) - vn * bounce * c.ny;
+  return -vn;
+}
 
 /** Closest-point test: circle (cx, cy, r) vs axis-aligned rect. */
 export function circleRectContact(cx, cy, r, rect) {
@@ -57,7 +84,7 @@ export function circleHitsArena(cx, cy, r, arena) {
  * 1 = perfect bounce); the along-surface part loses `scrape`.
  * Two passes settle corners where two solids meet. Returns the contacts.
  */
-export function resolveArenaCollisions(body, r, arena, { bounce = 0.3, scrape = 0.1 } = {}) {
+export function resolveArenaCollisions(body, r, arena, { bounce = DEFAULT_BOUNCE, scrape = 0.1 } = {}) {
   const hits = [];
   for (let pass = 0; pass < 2; pass++) {
     const contacts = [
@@ -67,16 +94,31 @@ export function resolveArenaCollisions(body, r, arena, { bounce = 0.3, scrape = 
     ].filter(Boolean);
     if (!contacts.length) break;
     for (const c of contacts) {
-      body.x += c.nx * c.depth;
-      body.y += c.ny * c.depth;
-      const vn = body.vx * c.nx + body.vy * c.ny;          // speed into the surface (< 0)
-      if (vn < 0) {
-        const tx = body.vx - vn * c.nx, ty = body.vy - vn * c.ny;   // along-surface part
-        body.vx = tx * (1 - scrape) - vn * bounce * c.nx;
-        body.vy = ty * (1 - scrape) - vn * bounce * c.ny;
-        hits.push({ ...c, impact: -vn });
-      }
+      const impact = applyContact(body, c, bounce, scrape);
+      if (impact > 0) hits.push({ ...c, impact, x: body.x - c.nx * r, y: body.y - c.ny * r });
     }
   }
   return hits;
+}
+
+/**
+ * Two moving circles (e.g. the rig and a cuckoo weight). Each body is
+ * { x, y, vx, vy, mass? }; they are pushed apart in proportion to their
+ * masses and their closing velocity is killed with a small bounce.
+ * Returns the impact speed, or 0 if they don't touch.
+ */
+export function resolveCircleCircle(a, ra, b, rb, bounce = DEFAULT_BOUNCE) {
+  const c = circleCircleContact(a.x, a.y, ra, b.x, b.y, rb);
+  if (!c) return 0;
+  const ma = a.mass ?? 1, mb = b.mass ?? 1, total = ma + mb;
+  a.x += c.nx * c.depth * (mb / total);
+  a.y += c.ny * c.depth * (mb / total);
+  b.x -= c.nx * c.depth * (ma / total);
+  b.y -= c.ny * c.depth * (ma / total);
+  const rel = (a.vx - b.vx) * c.nx + (a.vy - b.vy) * c.ny;   // < 0: closing
+  if (rel >= 0) return 0;
+  const j = -(1 + bounce) * rel / (1 / ma + 1 / mb);
+  a.vx += (j / ma) * c.nx; a.vy += (j / ma) * c.ny;
+  b.vx -= (j / mb) * c.nx; b.vy -= (j / mb) * c.ny;
+  return -rel;
 }

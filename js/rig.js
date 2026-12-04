@@ -13,7 +13,7 @@
 // Collisions: circular hitbox (RIG.RADIUS) resolved against the arena, with a
 // little bounce off walls and scrape along them.
 
-import { RIG, COLORS } from './config.js';
+import { RIG, HEAT, COLORS } from './config.js';
 import { resolveArenaCollisions } from './collision.js';
 
 export class Rig {
@@ -28,6 +28,8 @@ export class Rig {
     this.wheelSpin = 0;        // accumulated roll distance (spoke animation)
     this.steamTimer = 0;
     this.lastHits = [];
+    this.impactCooldown = 0;
+    this.jostle = null;        // set for one frame after a hard impact: { speed, x, y }
   }
 
   get radius() { return RIG.RADIUS; }
@@ -80,9 +82,25 @@ export class Rig {
     this.x += this.vx * dt;
     this.y += this.vy * dt;
     this.lastHits = resolveArenaCollisions(this, RIG.RADIUS, arena, { bounce: RIG.WALL_BOUNCE, scrape: RIG.WALL_SCRAPE });
+    this.detectHardImpact(dt);
 
     this.wheelSpin += fwd * dt;
     if (effects) this.emitSteam(dt, effects);
+  }
+
+  /**
+   * A crash counts as hard when the speed INTO the surface is at least
+   * HEAT.IMPACT_SPEED (sliding along a wall doesn't count). One crash is
+   * reported once, even if the rig touched two surfaces in a corner.
+   */
+  detectHardImpact(dt) {
+    this.jostle = null;
+    this.impactCooldown = Math.max(0, this.impactCooldown - dt);
+    let strongest = null;
+    for (const h of this.lastHits) if (!strongest || h.impact > strongest.impact) strongest = h;
+    if (!strongest || strongest.impact < HEAT.IMPACT_SPEED || this.impactCooldown > 0) return;
+    this.impactCooldown = HEAT.IMPACT_COOLDOWN;
+    this.jostle = { speed: strongest.impact, x: strongest.x, y: strongest.y };
   }
 
   /** Puffs from the rear chimney while moving fast. */
