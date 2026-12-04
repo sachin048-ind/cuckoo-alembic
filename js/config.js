@@ -181,5 +181,7 @@ export const SCORE = {
 // ------------------------------------------------------------------- levels
 export const LEVEL_TUNING = {
   1: { TIME_LIMIT: 180, ELIXIRS_REQUIRED: 3, SPARES: 3 },   // guided intro
-  2: { TIME_LIMIT: 150, ELIXIRS_REQUIRED: 4, SPARES: 3 },
+  // Hard: 4-still chain, weights on every route. Cells start part-drained so
+  // even a perfect run must visit a charging pad.
+  2: { TIME_LIMIT: 240, ELIXIRS_REQUIRED: 5, SPARES: 3, START_CHARGE: [70, 50] },
 };

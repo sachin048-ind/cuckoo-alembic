@@ -381,7 +381,7 @@ export class Game {
       tips: level.tips ? new Tips(level.tips) : null,   // Level 1 step-by-step banner
       stats: { chimes: 0, vents: 0, swaps: 0, dashTime: 0, chargeTime: 0, weightHits: 0 },   // for tips and the run log
       weights: createWeights(level),     // CuckooWeight hazards (none in Level 1)
-      battery: new DualBattery(),
+      battery: new DualBattery(level.startCharge ? { cellA: level.startCharge[0], cellB: level.startCharge[1] } : {}),
       hissTimer: 0,
       nodes: createNodes(arena.nodes),   // AlembicNodes, linked I -> II -> …
       get chain() { return this._chain ??= buildChain(this.nodes); },
