@@ -140,8 +140,8 @@ function brassPanel(ctx, { x, y, w, h }, alpha = 1) {
   ctx.save();
   ctx.globalAlpha = alpha;
   const wood = ctx.createLinearGradient(0, y, 0, y + h);
-  wood.addColorStop(0, 'rgba(58, 37, 22, 0.92)');
-  wood.addColorStop(1, 'rgba(28, 18, 12, 0.92)');
+  wood.addColorStop(0, 'rgba(52, 33, 20, 0.95)');
+  wood.addColorStop(1, 'rgba(22, 14, 9, 0.95)');
   ctx.fillStyle = wood;
   roundRect(ctx, x, y, w, h, 8); ctx.fill();
   ctx.lineWidth = 3; ctx.strokeStyle = COLORS.brass; ctx.stroke();
@@ -153,10 +153,13 @@ function brassPanel(ctx, { x, y, w, h }, alpha = 1) {
   ctx.restore();
 }
 
-function label(ctx, text, x, y, size = 10, color = 'rgba(236, 208, 138, 0.8)', align = 'left') {
-  ctx.font = font(size, 700);
+/** Small HUD caption: at least 10 px, with a dark drop shadow for contrast. */
+function label(ctx, text, x, y, size = 10, color = COLORS.brassLight, align = 'left') {
+  ctx.font = font(Math.max(10, size), 700);
   ctx.textAlign = align;
   ctx.textBaseline = 'middle';
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.75)';
+  ctx.fillText(text, x + 1, y + 1);
   ctx.fillStyle = color;
   ctx.fillText(text, x, y);
 }

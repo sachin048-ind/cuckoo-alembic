@@ -40,7 +40,7 @@ export const COLORS = {
   batteryEmpty: '#d23a2a',
   // text and UI
   ink: '#f3e6c8',
-  inkDim: 'rgba(243, 230, 200, 0.7)',
+  inkDim: '#d4c4a0',          // secondary text: solid, readable on dark wood
   shadow: 'rgba(0, 0, 0, 0.45)',
   danger: '#ff5a3c',
 };

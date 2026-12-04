@@ -63,17 +63,19 @@ function createStates(g) {
       },
       render(ctx) {
         g.drawBackdrop(ctx);
-        drawTitle(ctx, CANVAS_W / 2, 230);
+        drawTitle(ctx, CANVAS_W / 2, 78);
+        centerText(ctx, 'Brew pure elixirs in a clockwork attic before the cuckoo strikes', CANVAS_W / 2, 128, font(17), COLORS.ink);
+        drawHowToPlay(ctx, 112, 152, 800, 330);
         if (Math.floor(g.clock * 1.6) % 2 === 0) {
-          centerText(ctx, 'Press ENTER', CANVAS_W / 2, 360, font(28, 700), COLORS.brassLight);
+          centerText(ctx, 'Press ENTER to start', CANVAS_W / 2, 516, font(26, 700), COLORS.brassLight);
         }
         // Best score per level (localStorage)
-        LEVELS.forEach((L, i) => {
+        const bests = LEVELS.map((L) => {
           const b = g.best[L.id];
-          const text = b ? `Level ${L.id} best: ${b.score}  ${'★'.repeat(b.stars)}${'☆'.repeat(3 - b.stars)}` : `Level ${L.id}: not completed yet`;
-          centerText(ctx, text, CANVAS_W / 2, 440 + i * 28, font(17), b ? COLORS.brassLight : COLORS.inkDim);
+          return b ? `Level ${L.id}: ${b.score} ${'★'.repeat(b.stars)}${'☆'.repeat(3 - b.stars)}` : `Level ${L.id}: —`;
         });
-        centerText(ctx, 'R: instant start  ·  P: pause  ·  M: mute  ·  F2: tuning  ·  F3: debug  ·  F4: hitboxes', CANVAS_W / 2, 560, font(15), COLORS.inkDim);
+        centerText(ctx, `Best  ·  ${bests.join('   ·   ')}`, CANVAS_W / 2, 562, font(16), COLORS.brassLight);
+        centerText(ctx, 'R: instant start  ·  P: pause  ·  M: mute  ·  F2: tuning  ·  F3: debug  ·  F4: hitboxes', CANVAS_W / 2, 600, font(14), COLORS.inkDim);
       },
       exit() {},
     },
@@ -196,6 +198,7 @@ function createStates(g) {
 
         // Cuckoo weights (Level 2): unsynchronised drops and swings.
         if (g.updateWeights(dt)) return;          // true = a hit cracked the last flask
+        g.unstickRig();                           // never left inside a solid (corners, dropped weights)
 
         // Counters the tips (and later the run log) read.
         if (dashing) s.stats.dashTime += dt;
@@ -524,6 +527,12 @@ export class Game {
       return;
     }
     const node = s.nodes.find((n) => n.dockableBy(s.rig));
+    // A weight warning, falling or lying on this dock: docking now would be
+    // undone at once (or crush the rig), so refuse with a hint.
+    if (node && s.weights.some((w) => w.coversDock(node) && (w.warning || w.damaging || w.solid))) {
+      s.effects.floatText(s.rig.x, s.rig.y - 34, 'A weight is dropping on the dock!', COLORS.danger);
+      return;
+    }
     if (!node) {
       const near = s.nodes.find((n) => n.inDockZone(s.rig.x, s.rig.y));
       if (near) s.effects.floatText(s.rig.x, s.rig.y - 34, 'Too fast to dock', COLORS.batteryLow);
@@ -715,6 +724,37 @@ export class Game {
     if (Math.random() < 0.4) {
       s.effects.steam(node.x + node.radius * 1.05, node.y - node.radius * 0.55,
         (Math.random() - 0.5) * 16, -20 - Math.random() * 20, { life: 0.7, size: 3, grow: 8 });
+    }
+  }
+
+  /**
+   * Safety net after all collisions: if the rig still overlaps a solid
+   * (wedged between a dropped weight and a wall, or landed on by a weight),
+   * move it to the nearest free spot (rings of 6 px, up to 240 px away).
+   */
+  unstickRig() {
+    const s = this.session, rig = s.rig;
+    if (rig.docked) return;
+    const r = rig.radius;
+    const blocked = (x, y, slack) => {
+      const a = s.arena, b = a.bounds;
+      if (x - r < b.x - slack || x + r > b.x + b.w + slack || y - r < b.y - slack || y + r > b.y + b.h + slack) return true;
+      for (const o of a.obstacles) {
+        const cx = Math.max(o.x, Math.min(x, o.x + o.w)), cy = Math.max(o.y, Math.min(y, o.y + o.h));
+        if (Math.hypot(x - cx, y - cy) < r - slack) return true;
+      }
+      for (const n of a.nodes) if (Math.hypot(x - n.x, y - n.y) < r + n.radius - slack) return true;
+      for (const w of s.weights) if (w.solid && Math.hypot(x - w.x, y - w.y) < r + w.radius - slack) return true;
+      return false;
+    };
+    if (!blocked(rig.x, rig.y, 2)) return;      // touching is fine; only real overlaps
+    for (let d = 6; d <= 240; d += 6) {
+      const steps = Math.ceil((2 * Math.PI * d) / 6);
+      for (let i = 0; i < steps; i++) {
+        const a = (i / steps) * Math.PI * 2;
+        const x = rig.x + Math.cos(a) * d, y = rig.y + Math.sin(a) * d;
+        if (!blocked(x, y, -1)) { rig.x = x; rig.y = y; rig.vx = 0; rig.vy = 0; return; }
+      }
     }
   }
 
@@ -1007,6 +1047,43 @@ function drawPanel(ctx, x, y, w, h) {
     ctx.fillStyle = COLORS.copper;
     ctx.beginPath(); ctx.arc(rx, ry, 4, 0, Math.PI * 2); ctx.fill();
   }
+  ctx.restore();
+}
+
+/** Title-screen "How to Play": the goal in four lines, then the controls. */
+function drawHowToPlay(ctx, x, y, w, h) {
+  drawPanel(ctx, x, y, w, h);
+  ctx.save();
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  const pad = 30;
+  ctx.font = font(18, 700); ctx.fillStyle = COLORS.brassLight;
+  ctx.fillText('HOW TO PLAY', x + pad, y + 32);
+  const goal = [
+    'Drive the alembic rig to each still in order (I → II …) and press E to dock.',
+    'Press SPACE as the pendulum bob crosses the gold zone: 3 chimes condense a stage.',
+    'Finish every stage to brew an elixir. 80% purity or more is PURE; brew the quota in time.',
+    'Vent the flask before it cracks, keep both battery cells charged, dodge the cuckoo weights.',
+  ];
+  ctx.font = font(15); ctx.fillStyle = COLORS.ink;
+  goal.forEach((t, i) => {
+    ctx.fillStyle = COLORS.copperLight; ctx.fillText('◆', x + pad, y + 64 + i * 26);
+    ctx.fillStyle = COLORS.ink; ctx.fillText(t, x + pad + 20, y + 64 + i * 26);
+  });
+  ctx.fillStyle = COLORS.brass; ctx.fillRect(x + pad, y + 172, w - pad * 2, 2);
+  ctx.font = font(18, 700); ctx.fillStyle = COLORS.brassLight;
+  ctx.fillText('CONTROLS', x + pad, y + 196);
+  const keys = [
+    ['W / S  ↑ / ↓', 'throttle · brake'], ['E', 'dock · undock'],
+    ['A / D  ← / →', 'steer'], ['SPACE', 'strike the chime'],
+    ['SHIFT', 'dash (drains, heats)'], ['Q', 'swap battery cell'],
+    ['Click VENT', 'cool the flask (−purity)'], ['P · R · M', 'pause · restart · mute'],
+  ];
+  keys.forEach(([k, what], i) => {
+    const cx = x + pad + (i % 2) * 380, cy = y + 226 + Math.floor(i / 2) * 26;
+    ctx.font = font(15, 700); ctx.fillStyle = COLORS.brassLight; ctx.fillText(k, cx, cy);
+    ctx.font = font(15); ctx.fillStyle = COLORS.ink; ctx.fillText(what, cx + 140, cy);
+  });
   ctx.restore();
 }
 
