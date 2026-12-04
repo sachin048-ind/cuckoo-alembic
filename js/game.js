@@ -8,6 +8,7 @@
 //   MENU ─Enter─▶ BRIEFING ─Enter─▶ PLAYING ◀─P─▶ PAUSED
 //                                     │ goal met ─▶ LEVEL_COMPLETE ─Enter─▶ BRIEFING (next) / VICTORY
 //                                     │ failed   ─▶ GAME_OVER
+//   Esc: back to the menu from briefing, pause and end screens (pauses while playing).
 //   R (or the Restart button) restarts instantly from any state: the current
 //   level straight into PLAYING (Level 1 from MENU / VICTORY).
 //   The game pauses automatically when the window loses focus.
@@ -62,7 +63,7 @@ function createStates(g) {
       update() {
         const I = g.input;
         if (I.wasPressed('confirm')) g.changeState(STATE.PLAYING);
-        else if (I.wasPressed('quit')) g.changeState(STATE.MENU);
+        else if (I.wasPressed('back')) g.changeState(STATE.MENU);
       },
       render(ctx) {
         g.drawBackdrop(ctx);
@@ -72,7 +73,7 @@ function createStates(g) {
         centerText(ctx, L.name, CANVAS_W / 2, 245, font(40, 700), COLORS.brassLight);
         centerText(ctx, `Brew ${L.elixirsRequired} pure elixirs`, CANVAS_W / 2, 310, font(20), COLORS.ink);
         centerText(ctx, `Time limit: ${L.timeLimit} s`, CANVAS_W / 2, 345, font(20), COLORS.ink);
-        centerText(ctx, 'Press ENTER to begin', CANVAS_W / 2, 440, font(20, 700), COLORS.brassLight);
+        centerText(ctx, 'Press ENTER to begin  ·  Esc: menu', CANVAS_W / 2, 440, font(20, 700), COLORS.brassLight);
       },
       exit() {},
     },
@@ -82,7 +83,7 @@ function createStates(g) {
       enter() {},
       update(dt) {
         const s = g.session, I = g.input;
-        if (I.wasPressed('pause')) { g.changeState(STATE.PAUSED); return; }
+        if (I.wasPressed('pause', 'back')) { g.changeState(STATE.PAUSED); return; }
 
         // Debug shortcuts to reach the end screens (only with F3 open).
         if (g.debug && I.wasPressed('debugWin')) { g.completeLevel(); return; }
@@ -101,14 +102,14 @@ function createStates(g) {
       update() {
         const I = g.input;
         if (I.wasPressed('pause')) g.changeState(STATE.PLAYING);
-        else if (I.wasPressed('quit')) g.changeState(STATE.MENU);
+        else if (I.wasPressed('back')) g.changeState(STATE.MENU);
       },
       render(ctx) {
         g.renderPlaying(ctx);
         dim(ctx, 0.55);
         drawPanel(ctx, 337, 210, 350, 220);
         centerText(ctx, 'Paused', CANVAS_W / 2, 265, font(40, 700), COLORS.brassLight);
-        centerText(ctx, 'P: resume  ·  R: restart  ·  Q: menu', CANVAS_W / 2, 340, font(17), COLORS.ink);
+        centerText(ctx, 'P: resume  ·  R: restart  ·  Esc: menu', CANVAS_W / 2, 340, font(17), COLORS.ink);
       },
       exit() {},
     },
@@ -119,7 +120,7 @@ function createStates(g) {
       update() {
         const I = g.input;
         if (I.wasPressed('confirm')) g.nextLevel();
-        else if (I.wasPressed('quit')) g.changeState(STATE.MENU);
+        else if (I.wasPressed('back')) g.changeState(STATE.MENU);
       },
       render(ctx) {
         g.renderPlaying(ctx);
@@ -138,8 +139,8 @@ function createStates(g) {
     [STATE.GAME_OVER]: {
       enter({ reason = 'time' } = {}) { g.gameOverReason = reason; },
       update() {
-        // R (global) restarts instantly; Enter or Q goes to the menu.
-        if (g.input.wasPressed('confirm', 'quit')) g.changeState(STATE.MENU);
+        // R (global) restarts instantly; Enter or Esc goes to the menu.
+        if (g.input.wasPressed('confirm', 'back')) g.changeState(STATE.MENU);
       },
       render(ctx) {
         g.renderPlaying(ctx);
@@ -161,7 +162,7 @@ function createStates(g) {
     [STATE.VICTORY]: {
       enter() {},
       update() {
-        if (g.input.wasPressed('confirm', 'quit')) g.changeState(STATE.MENU);
+        if (g.input.wasPressed('confirm', 'back')) g.changeState(STATE.MENU);
       },
       render(ctx) {
         g.drawBackdrop(ctx);
@@ -182,7 +183,7 @@ function createStates(g) {
 export class Game {
   constructor(canvas) {
     this.ctx = canvas.getContext('2d');
-    this.input = new Input();
+    this.input = new Input(canvas);   // keyboard + mouse (canvas coordinates)
     this.input.bindButton(document.getElementById('restart-btn'), 'restart');
 
     this.clock = 0;              // global animation clock (seconds)
@@ -327,6 +328,8 @@ export class Game {
       lines.push(`elapsed ${s.elapsed.toFixed(2)} s   left ${s.timeLeft.toFixed(2)} s`);
       lines.push(`elixirs ${s.elixirs}/${s.level.elixirsRequired}   score ${s.score}`);
     }
+    const m = this.input.mouse;
+    lines.push(`mouse ${m.inside ? `${Math.round(m.x)}, ${Math.round(m.y)}` : 'outside'}${m.down ? '  (down)' : ''}`);
     if (this.is(STATE.PLAYING)) lines.push('F6 win level · F7 lose (debug)');
 
     ctx.save();
