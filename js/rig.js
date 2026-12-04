@@ -167,8 +167,11 @@ export class Rig {
 
   // ---------------------------------------------------------- drawing
 
-  /** Brass cart + glass alembic, rotated by the heading. */
-  draw(ctx, time = 0) {
+  /**
+   * Brass cart + glass alembic, rotated by the heading.
+   * @param liquid  flask liquid colour (the batch), or null for an empty flask
+   */
+  draw(ctx, time = 0, liquid = null) {
     ctx.save();
     ctx.translate(this.x, this.y);
 
@@ -224,9 +227,15 @@ export class Rig {
     flask.addColorStop(0.35, 'rgba(200, 235, 255, 0.35)');
     flask.addColorStop(1, 'rgba(160, 210, 235, 0.25)');
     const slosh = Math.sin(time * 4 + this.wheelSpin * 0.05) * 1.5;
-    circle(ctx, 3, 0, 10, 'rgba(111, 227, 196, 0.55)');            // liquid
-    ctx.fillStyle = 'rgba(70, 190, 160, 0.6)';
-    ctx.beginPath(); ctx.arc(3, 0, 10, -0.4 + slosh * 0.05, Math.PI + 0.4 + slosh * 0.05); ctx.fill();
+    if (liquid) {
+      // Batch liquid (its colour shows the stage and purity), sloshing as it drives
+      ctx.globalAlpha = 0.45;
+      circle(ctx, 3, 0, 10, liquid);
+      ctx.globalAlpha = 0.85;
+      ctx.fillStyle = liquid;
+      ctx.beginPath(); ctx.arc(3, 0, 10, -0.4 + slosh * 0.05, Math.PI + 0.4 + slosh * 0.05); ctx.fill();
+      ctx.globalAlpha = 1;
+    }
     circle(ctx, 3, 0, 10, flask);                                  // glass over it
     ctx.strokeStyle = COLORS.glassEdge;
     ctx.lineWidth = 1.5;

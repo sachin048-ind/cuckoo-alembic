@@ -7,8 +7,9 @@
 //   anywhere else inside the zone              -> GOOD     (+20 purity)
 //   outside the zone                            -> MISS     (−15 purity, +10 heat)
 // PERFECT and GOOD ring the chime; CHIMES_PER_FRACTION chimes condense one
-// fraction. Purity is clamped to 0–100. A short lockout after each press stops
-// SPACE-mashing.
+// fraction. Purity is the running total clamped to 0–100 when read, so an
+// early MISS still costs 15 (it can't be "absorbed" by a purity of 0). A short
+// lockout after each press stops SPACE-mashing.
 //
 // Pendulum holds the state; drawPendulumPanel() draws the brass overlay.
 
@@ -33,12 +34,15 @@ export class Pendulum {
     this.chimeWidth = chimeWidth;
     this.time = 0;
     this.chimes = [];          // grades of the chimes rung so far (PERFECT / GOOD)
-    this.purity = 0;           // 0–100
+    this.rawPurity = 0;        // running total of purity changes (may dip below 0)
     this.misses = 0;
     this.lockout = 0;
     this.lastResult = null;    // { grade, age } for the flash text
     this.rings = [];           // chime ripples { age }
   }
+
+  /** Purity of this fraction, 0–100. */
+  get purity() { return Math.max(0, Math.min(100, this.rawPurity)); }
 
   get angle() { return this.amplitude * Math.sin((2 * Math.PI * this.time) / this.period); }
   get complete() { return this.chimes.length >= PENDULUM.CHIMES_PER_FRACTION; }
@@ -74,7 +78,7 @@ export class Pendulum {
     if (grade === GRADE.PERFECT) purityDelta = PENDULUM.PERFECT_PURITY;
     else if (grade === GRADE.GOOD) purityDelta = PENDULUM.GOOD_PURITY;
     else { purityDelta = PENDULUM.MISS_PURITY; heat = PENDULUM.MISS_HEAT; this.misses++; }
-    this.purity = Math.max(0, Math.min(100, this.purity + purityDelta));
+    this.rawPurity += purityDelta;
     if (grade !== GRADE.MISS) { this.chimes.push(grade); this.rings.push({ age: 0 }); }
     this.lastResult = { grade, age: 0 };
     return { grade, purityDelta, heat, accuracy, complete: this.complete };

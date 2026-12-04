@@ -153,16 +153,23 @@ export const WEIGHTS = {
   STUN_TIME: 0.6,            // s the rig cannot drive after a hit
 };
 
+// ------------------------------------------------------------------ elixirs
+export const ELIXIR = {
+  PURE_THRESHOLD: 80,        // final purity >= this: PURE ELIXIR (counts toward the quota)
+  CLOUDY_THRESHOLD: 50,      // >= this: Cloudy (small score, doesn't count); below: Ruined
+  CLOUDY_SCORE: 50,          // points for a cloudy elixir
+  COMPLETE_DELAY: 1.5,       // s between the final pure elixir and LEVEL_COMPLETE
+};
+
 // ------------------------------------------------------------------ scoring
 export const SCORE = {
-  ELIXIR_BASE: 200,          // per finished elixir
-  PURITY_BONUS: 300,         // × purity (0–1)
+  ELIXIR_BASE: 200,          // per PURE elixir
+  PURITY_BONUS: 300,         // × purity (0–1) for a PURE elixir
   PERFECT_FRACTION: 25,      // per perfectly timed condense
   GOOD_FRACTION: 10,         // per well timed condense
   TIME_BONUS_PER_SEC: 5,     // per second left at level end
   OVERHEAT_PENALTY: 150,     // per burst flask
   HIT_PENALTY: 75,           // per cuckoo-weight hit
-  PURE_THRESHOLD: 0.8,       // purity at or above this counts as "pure"
 };
 
 // ------------------------------------------------------------------- levels

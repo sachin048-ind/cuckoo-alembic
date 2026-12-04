@@ -16,7 +16,7 @@
 // A "session" holds everything for one attempt at one level; restarting
 // builds a fresh one. Gameplay systems join the session in later phases.
 
-import { CANVAS_W, CANVAS_H, COLORS, MAX_DT, HEAT, BATTERY, font } from './config.js';
+import { CANVAS_W, CANVAS_H, COLORS, MAX_DT, HEAT, BATTERY, ELIXIR, font } from './config.js';
 import { Input } from './input.js';
 import { Arena } from './arena.js';
 import { Rig } from './rig.js';
@@ -25,6 +25,7 @@ import { Flask } from './heat.js';
 import { DualBattery } from './battery.js';
 import { createNodes, toRoman } from './node.js';
 import { Pendulum, drawPendulumPanel, GRADE } from './pendulum.js';
+import { Batch, buildChain, classifyElixir, ELIXIR_GRADE } from './elixir.js';
 import level1 from './levels/level1.js';
 import level2 from './levels/level2.js';
 
@@ -100,6 +101,12 @@ function createStates(g) {
         if (I.wasPressed('dock')) g.toggleDock();
         const docked = !!s.dockedNode;
         for (const n of s.nodes) n.canDock = !docked && n.dockableBy(s.rig);
+        // Mark the still the batch needs next (stage I when there is no batch).
+        const target = s.batch ? s.batch.nextNode : s.chain[0];
+        for (const n of s.nodes) n.isTarget = n === target;
+
+        // The quota is met: a short pause on the "PURE ELIXIR" moment, then complete.
+        if (s.completeTimer !== null && (s.completeTimer -= dt) <= 0) { g.completeLevel(); return; }
 
         // Condensing while docked: SPACE strikes on the pendulum's chime zone.
         const condense = docked ? s.dockedNode.condense : null;
@@ -180,7 +187,8 @@ function createStates(g) {
         const hasNext = g.session.index + 1 < LEVELS.length;
         drawPanel(ctx, 287, 170, 450, 300);
         centerText(ctx, 'Level complete!', CANVAS_W / 2, 235, font(40, 700), COLORS.brassLight);
-        centerText(ctx, `Time left: ${formatTime(g.session.timeLeft)}`, CANVAS_W / 2, 300, font(20), COLORS.ink);
+        centerText(ctx, `Pure elixirs: ${g.session.elixirs}/${g.session.level.elixirsRequired}   ·   Score: ${g.session.score}`, CANVAS_W / 2, 290, font(20), COLORS.ink);
+        centerText(ctx, `Time left: ${formatTime(g.session.timeLeft)}`, CANVAS_W / 2, 325, font(20), COLORS.ink);
         centerText(ctx, hasNext ? 'Press ENTER for the next level' : 'Press ENTER to finish',
           CANVAS_W / 2, 400, font(20, 700), COLORS.brassLight);
       },
@@ -330,8 +338,11 @@ export class Game {
       flask: new Flask(),       // the flask the rig carries (heat system grows in its phase)
       battery: new DualBattery(),
       nodes: createNodes(arena.nodes),   // AlembicNodes, linked I -> II -> …
+      get chain() { return this._chain ??= buildChain(this.nodes); },
       dockedNode: null,
-      fractions: [],                     // condensed fractions { stage, purity, nodeId }
+      batch: null,                       // the Batch the rig carries (elixir.js), or null
+      elixirLog: [],                     // finished batches { grade, purity }
+      completeTimer: null,               // counts down to LEVEL_COMPLETE once the quota is met
       dashing: false,
       effects: new Effects(),   // steam trail etc. (per session, so restarts start clean)
       elapsed: 0,
@@ -375,8 +386,17 @@ export class Game {
     node.canDock = false;
     s.dockedNode = node;
     s.rig.dockTo(node.dock, node.dockHeading);
-    // Resume an unfinished fraction here, or start a new one.
-    node.condense ??= new Pendulum({
+    // Resume an unfinished stage here, or start one if the batch rules allow:
+    // no batch -> only the stage I still starts one; with a batch -> only its next still.
+    if (node.condense) return;
+    if (!s.batch && node === s.chain[0]) s.batch = new Batch(s.chain);
+    if (!s.batch || s.batch.nextNode !== node) {
+      const need = s.batch ? s.batch.nextNode : s.chain[0];
+      const why = s.batch ? `Your batch needs ${need.label} (${need.stageLabel})` : `Start a batch at ${need.label} (I)`;
+      s.effects.floatText(node.x, node.y - node.radius - 26, why, COLORS.batteryLow);
+      return;
+    }
+    node.condense = new Pendulum({
       stage: node.stage, period: node.period, chimeAngle: node.chimeAngle, chimeWidth: node.chimeWidth,
     });
   }
@@ -401,11 +421,29 @@ export class Game {
       }
     }
     if (res.complete) {
-      s.fractions.push({ stage: condense.stage, purity: condense.purity, nodeId: node.id });
-      s.effects.floatText(node.x, node.y - node.radius - 48,
-        `Fraction ${toRoman(condense.stage)} condensed · ${Math.round(condense.purity)}% pure`, COLORS.elixirPure);
+      const done = s.batch.completeStage(condense.purity);
+      if (done) this.finishElixir(node);
+      else {
+        const next = s.batch.nextNode;
+        s.effects.floatText(node.x, node.y - node.radius - 48,
+          `Stage ${toRoman(condense.stage)} done (${Math.round(condense.purity)}%) → ${next.label} (${next.stageLabel})`, COLORS.elixirPure);
+      }
     }
     return false;
+  }
+
+  /** The last stage finished: grade the batch, score it, empty the flask. */
+  finishElixir(node) {
+    const s = this.session;
+    const purity = s.batch.purity;
+    const result = classifyElixir(purity);
+    s.score += result.score;
+    if (result.counts) s.elixirs++;
+    s.elixirLog.push({ grade: result.grade, purity: Math.round(purity) });
+    const color = { [ELIXIR_GRADE.PURE]: COLORS.elixirPure, [ELIXIR_GRADE.CLOUDY]: COLORS.batteryLow, [ELIXIR_GRADE.RUINED]: COLORS.danger }[result.grade];
+    s.effects.floatText(node.x, node.y - node.radius - 52, `${result.label}! ${Math.round(purity)}%${result.score ? ` +${result.score}` : ''}`, color);
+    s.batch = null;
+    if (s.elixirs >= s.level.elixirsRequired && s.completeTimer === null) s.completeTimer = ELIXIR.COMPLETE_DELAY;
   }
 
   /** True while the rig's centre is on a charging pad. */
@@ -450,7 +488,7 @@ export class Game {
     s.arena.render(ctx, this.clock);
     for (const n of s.nodes) n.draw(ctx, this.clock);   // stills, stage badges, dock glow
     s.effects.drawBelow(ctx);       // steam trail on the floor behind the rig
-    s.rig.draw(ctx, this.clock);
+    s.rig.draw(ctx, this.clock, s.batch ? s.batch.color : null);
     if (s.dockedNode?.condense) drawPendulumPanel(ctx, s.dockedNode.condense, s.dockedNode, this.clock);
     s.effects.drawAbove(ctx);       // impact sparks, floating texts
     if (this.showHitboxes) this.renderHitboxes(ctx);
@@ -458,6 +496,9 @@ export class Game {
     const f = s.flask;
     centerText(ctx, `Flask ${Math.round(f.temp)}°`, CANVAS_W - 110, 40, font(20, 700), f.warning ? COLORS.danger : COLORS.ink);
     drawBatteryGauge(ctx, s.battery, 200, 22, this.clock);
+    const bt = s.batch;
+    centerText(ctx, `Elixirs ${s.elixirs}/${s.level.elixirsRequired}${bt ? `  ·  batch ${toRoman(bt.stage) || '—'} ${Math.round(bt.purity)}%` : ''}`,
+      CANVAS_W / 2, 62, font(14, 700), COLORS.brassLight);
     // Temporary timer readout (the full HUD comes later).
     const warn = s.timeLeft <= 15;
     centerText(ctx, formatTime(s.timeLeft), CANVAS_W / 2, 40, font(28, 700), warn ? COLORS.danger : COLORS.brassLight);
@@ -521,7 +562,8 @@ export class Game {
       lines.push(`nodes ${s.nodes.map((n) => `${n.id}:${n.stageLabel}${n.next ? '→' + n.next.id : ''}${n.canDock ? '*' : ''}`).join(' ')}   docked ${s.dockedNode ? s.dockedNode.id : '—'}`);
       const p = s.dockedNode?.condense;
       if (p) lines.push(`pendulum ${(p.angle * 180 / Math.PI).toFixed(1)}° zone ${(p.chimeAngle * 180 / Math.PI).toFixed(0)}±${(p.halfWidth * 180 / Math.PI).toFixed(1)}° period ${p.period}s  chimes ${p.chimes.join(',') || '—'}  purity ${p.purity.toFixed(0)}  misses ${p.misses}`);
-      lines.push(`fractions ${s.fractions.map((f) => `${toRoman(f.stage)}:${Math.round(f.purity)}%`).join(' ') || '—'}`);
+      const bt = s.batch;
+      lines.push(`batch ${bt ? `stage ${bt.stage}/${bt.totalStages} purity ${bt.purity.toFixed(0)}% next ${bt.nextNode?.id ?? '—'}` : '—'}   elixirs ${s.elixirLog.map((e) => `${e.grade}:${e.purity}`).join(' ') || '—'}`);
       const b = s.battery;
       lines.push(`battery A ${b.cellA.toFixed(1)}  B ${b.cellB.toFixed(1)}  active ${b.activeCell}  swap cd ${b.swapCooldown.toFixed(2)}${s.dashing ? '  DASH' : ''}${b.charging ? '  CHARGING' : ''}${b.stalled ? '  STALLED' : ''}`);
       const a = s.arena;

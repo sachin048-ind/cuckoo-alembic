@@ -39,6 +39,7 @@ export class AlembicNode {
     this.condense = null;             // the fraction in progress here (a Pendulum), kept across undocking
     this.docked = false;
     this.canDock = false;             // set every frame by the game (drives the glow)
+    this.isTarget = false;            // set every frame: the still the batch needs next
   }
 
   get stageLabel() { return toRoman(this.stage); }
@@ -56,6 +57,22 @@ export class AlembicNode {
     this.drawDockZone(ctx, time);
     this.drawStill(ctx, time);
     this.drawStageBadge(ctx);
+    if (this.isTarget && !this.docked) this.drawTargetArrow(ctx, time);
+  }
+
+  /** Bobbing brass arrow over the still the current batch needs next. */
+  drawTargetArrow(ctx, time) {
+    const x = this.x, y = this.y - this.radius - 38 + Math.sin(time * 4) * 4;
+    ctx.save();
+    ctx.fillStyle = COLORS.brassLight;
+    ctx.strokeStyle = COLORS.copperDark;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(x - 10, y - 8); ctx.lineTo(x + 10, y - 8); ctx.lineTo(x + 10, y); ctx.lineTo(x + 16, y);
+    ctx.lineTo(x, y + 14); ctx.lineTo(x - 16, y); ctx.lineTo(x - 10, y);
+    ctx.closePath();
+    ctx.fill(); ctx.stroke();
+    ctx.restore();
   }
 
   /** Dock zone ring: hidden normally, pulsing when dockable, lit while docked. */
