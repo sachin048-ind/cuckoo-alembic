@@ -44,6 +44,7 @@ export class Batch {
   constructor(chain) {
     this.chain = chain;
     this.stagePurities = [];      // purity of each completed stage
+    this.ventPenalty = 0;         // purity lost to venting (subtracted from the average)
   }
 
   /** Last completed stage (0 = none yet). */
@@ -51,11 +52,15 @@ export class Batch {
   get totalStages() { return this.chain.length; }
   get complete() { return this.stage >= this.totalStages; }
 
-  /** Average of the completed stages (0 before any). */
+  /** Average of the completed stages, minus venting losses (0 before any stage). */
   get purity() {
     if (!this.stagePurities.length) return 0;
-    return this.stagePurities.reduce((a, b) => a + b, 0) / this.stagePurities.length;
+    const avg = this.stagePurities.reduce((a, b) => a + b, 0) / this.stagePurities.length;
+    return Math.max(0, avg - this.ventPenalty);
   }
+
+  /** Venting lets vapour escape: the batch loses `amount` purity. */
+  vent(amount) { this.ventPenalty += amount; }
 
   /** The still that must condense the next stage (null when complete). */
   get nextNode() { return this.chain[this.stage] ?? null; }

@@ -23,6 +23,7 @@ import { Rig } from './rig.js';
 import { Effects } from './effects.js';
 import { Flask } from './heat.js';
 import { DualBattery } from './battery.js';
+import { sfx } from './audio.js';
 import { createNodes, toRoman } from './node.js';
 import { Pendulum, drawPendulumPanel, GRADE } from './pendulum.js';
 import { Batch, buildChain, classifyElixir, ELIXIR_GRADE } from './elixir.js';
@@ -108,6 +109,12 @@ function createStates(g) {
         // The quota is met: a short pause on the "PURE ELIXIR" moment, then complete.
         if (s.completeTimer !== null && (s.completeTimer -= dt) <= 0) { g.completeLevel(); return; }
 
+        // Mouse: left-click the vent valve on the HUD.
+        const m = I.mouse;
+        const overValve = m.overCircle(VENT_VALVE.x, VENT_VALVE.y, VENT_VALVE.r);
+        m.setCursor(overValve ? 'pointer' : 'default');
+        if (m.clickedInCircle(VENT_VALVE.x, VENT_VALVE.y, VENT_VALVE.r)) g.ventFlask();
+
         // Condensing while docked: SPACE strikes on the pendulum's chime zone.
         const condense = docked ? s.dockedNode.condense : null;
         if (condense) {
@@ -139,14 +146,31 @@ function createStates(g) {
         else s.rig.update(dt, controls, s.arena, s.effects);
         s.effects.update(dt);
 
-        // Hard impacts jostle the carried flask (+HEAT.IMPACT_HEAT).
-        s.flask.update(dt);
+        // Flask heat (only builds while a batch is aboard): condensing +6/s,
+        // dashing +4/s, otherwise it cools −3/s.
+        const carrying = !!s.batch;
+        let cracked = s.flask.update(dt, {
+          carrying,
+          condensing: !!condense && !condense.complete,
+          dashing,
+        }, g.clock);
+
+        // Hard impacts: sparks always; +HEAT.IMPACT_HEAT if a batch is aboard.
         const hit = s.rig.jostle;
         if (hit) {
           s.effects.impactSparks(hit.x, hit.y);
-          s.effects.floatText(s.rig.x, s.rig.y - 30, `+${HEAT.IMPACT_HEAT}° jostled`, COLORS.heatHot);
-          if (s.flask.addHeat(HEAT.IMPACT_HEAT, g.clock)) { g.changeState(STATE.GAME_OVER, { reason: 'overheat' }); return; }
+          if (carrying) {
+            s.effects.floatText(s.rig.x, s.rig.y - 30, `+${HEAT.IMPACT_HEAT}° jostled`, COLORS.heatHot);
+            cracked = s.flask.addHeat(HEAT.IMPACT_HEAT, g.clock) || cracked;
+          }
         }
+        if (cracked && g.crackFlask()) return;   // true = out of spares (game over)
+
+        // Warning zone: hiss every so often.
+        if (s.flask.warning && carrying) {
+          s.hissTimer -= dt;
+          if (s.hissTimer <= 0) { sfx.hiss(); s.hissTimer = HEAT.HISS_INTERVAL; }
+        } else s.hissTimer = 0;
 
         s.elapsed += dt;
         if (s.timeLeft <= 0) g.changeState(STATE.GAME_OVER, { reason: 'time' });
@@ -208,7 +232,7 @@ function createStates(g) {
         drawPanel(ctx, 287, 170, 450, 300);
         const why = {
           time: 'The clock struck the hour before you finished.',
-          overheat: 'A flask overheated and burst.',
+          overheat: 'Your last spare flask cracked from the heat.',
           battery: 'Both battery cells ran dry.',
         }[g.gameOverReason] ?? 'The brew is ruined.';
         centerText(ctx, 'Game over', CANVAS_W / 2, 235, font(40, 700), COLORS.danger);
@@ -337,6 +361,7 @@ export class Game {
       rig: new Rig(level.spawn),
       flask: new Flask(),       // the flask the rig carries (heat system grows in its phase)
       battery: new DualBattery(),
+      hissTimer: 0,
       nodes: createNodes(arena.nodes),   // AlembicNodes, linked I -> II -> …
       get chain() { return this._chain ??= buildChain(this.nodes); },
       dockedNode: null,
@@ -415,10 +440,7 @@ export class Game {
     s.effects.floatText(node.x, node.y - node.radius - 26, `${res.grade} ${sign}${res.purityDelta}`, color);
     if (res.grade === GRADE.MISS) {
       s.effects.floatText(s.rig.x, s.rig.y - 34, `+${res.heat}° impurity`, COLORS.heatHot);
-      if (s.flask.addHeat(res.heat, this.clock)) {
-        this.changeState(STATE.GAME_OVER, { reason: 'overheat' });
-        return true;
-      }
+      if (s.flask.addHeat(res.heat, this.clock)) return this.crackFlask();
     }
     if (res.complete) {
       const done = s.batch.completeStage(condense.purity);
@@ -444,6 +466,43 @@ export class Game {
     s.effects.floatText(node.x, node.y - node.radius - 52, `${result.label}! ${Math.round(purity)}%${result.score ? ` +${result.score}` : ''}`, color);
     s.batch = null;
     if (s.elixirs >= s.level.elixirsRequired && s.completeTimer === null) s.completeTimer = ELIXIR.COMPLETE_DELAY;
+  }
+
+  /**
+   * Left-click on the vent valve: −30 heat, the batch loses 10 purity, 3 s
+   * cooldown. Does nothing on cooldown or when the flask is already cool.
+   */
+  ventFlask() {
+    const s = this.session;
+    if (!s.flask.vent()) {
+      if (s.flask.ventCooldown > 0) s.effects.floatText(VENT_VALVE.x, VENT_VALVE.y + 34, `Valve ${s.flask.ventCooldown.toFixed(1)} s`, COLORS.inkDim);
+      return false;
+    }
+    sfx.vent();
+    const c = s.rig.chimney;
+    for (let i = 0; i < 14; i++) s.effects.steam(c.x, c.y, (Math.random() - 0.5) * 160, -40 - Math.random() * 120, { life: 1.1, size: 6, grow: 22 });
+    s.effects.floatText(s.rig.x, s.rig.y - 34, `Vented −${HEAT.VENT_AMOUNT}°${s.batch ? ` · −${HEAT.VENT_PURITY_COST} purity` : ''}`, COLORS.heatCool);
+    if (s.batch) {
+      s.batch.vent(HEAT.VENT_PURITY_COST);
+      s.dockedNode?.condense?.vent?.(HEAT.VENT_PURITY_COST);   // the stage being condensed loses it too
+    }
+    return true;
+  }
+
+  /**
+   * The flask hit 100: it cracks, the batch is lost (and any stage in progress)
+   * and a spare flask is used. Returns true if that was the last spare.
+   */
+  crackFlask() {
+    const s = this.session;
+    sfx.crack();
+    for (const n of s.nodes) n.condense = null;
+    s.batch = null;
+    const last = s.flask.crack();
+    s.effects.impactSparks(s.rig.x, s.rig.y, 24);
+    s.effects.floatText(s.rig.x, s.rig.y - 40, last ? 'The last flask cracked!' : `Flask cracked! Batch lost · ${s.flask.spares} spare${s.flask.spares === 1 ? '' : 's'} left`, COLORS.danger);
+    if (last) { this.changeState(STATE.GAME_OVER, { reason: 'overheat' }); return true; }
+    return false;
   }
 
   /** True while the rig's centre is on a charging pad. */
@@ -488,13 +547,14 @@ export class Game {
     s.arena.render(ctx, this.clock);
     for (const n of s.nodes) n.draw(ctx, this.clock);   // stills, stage badges, dock glow
     s.effects.drawBelow(ctx);       // steam trail on the floor behind the rig
+    // The flask shakes in the warning zone.
+    s.rig.flaskShake = s.batch && s.flask.warning ? (s.flask.temp - HEAT.WARN_AT) / (HEAT.MAX - HEAT.WARN_AT) : 0;
     s.rig.draw(ctx, this.clock, s.batch ? s.batch.color : null);
     if (s.dockedNode?.condense) drawPendulumPanel(ctx, s.dockedNode.condense, s.dockedNode, this.clock);
     s.effects.drawAbove(ctx);       // impact sparks, floating texts
     if (this.showHitboxes) this.renderHitboxes(ctx);
     // Temporary flask readout (the full HUD comes later).
-    const f = s.flask;
-    centerText(ctx, `Flask ${Math.round(f.temp)}°`, CANVAS_W - 110, 40, font(20, 700), f.warning ? COLORS.danger : COLORS.ink);
+    drawFlaskGauge(ctx, s.flask, !!s.batch, this.input.mouse, this.clock);
     drawBatteryGauge(ctx, s.battery, 200, 22, this.clock);
     const bt = s.batch;
     centerText(ctx, `Elixirs ${s.elixirs}/${s.level.elixirsRequired}${bt ? `  ·  batch ${toRoman(bt.stage) || '—'} ${Math.round(bt.purity)}%` : ''}`,
@@ -558,7 +618,7 @@ export class Game {
       lines.push(`elixirs ${s.elixirs}/${s.level.elixirsRequired}   score ${s.score}`);
       const r = s.rig;
       lines.push(`rig speed ${r.speed.toFixed(0)} px/s (fwd ${r.forwardSpeed.toFixed(0)}, drift ${r.sideSpeed.toFixed(0)})   heading ${(r.heading * 180 / Math.PI).toFixed(0)}°   puffs ${s.effects.puffs.length}`);
-      lines.push(`flask ${s.flask.temp.toFixed(1)}° / ${HEAT.MAX}   impact cooldown ${r.impactCooldown.toFixed(2)} s`);
+      lines.push(`flask ${s.flask.temp.toFixed(1)}° / ${HEAT.MAX}  spares ${s.flask.spares}  vent cd ${s.flask.ventCooldown.toFixed(1)} s  impact cd ${r.impactCooldown.toFixed(2)} s`);
       lines.push(`nodes ${s.nodes.map((n) => `${n.id}:${n.stageLabel}${n.next ? '→' + n.next.id : ''}${n.canDock ? '*' : ''}`).join(' ')}   docked ${s.dockedNode ? s.dockedNode.id : '—'}`);
       const p = s.dockedNode?.condense;
       if (p) lines.push(`pendulum ${(p.angle * 180 / Math.PI).toFixed(1)}° zone ${(p.chimeAngle * 180 / Math.PI).toFixed(0)}±${(p.halfWidth * 180 / Math.PI).toFixed(1)}° period ${p.period}s  chimes ${p.chimes.join(',') || '—'}  purity ${p.purity.toFixed(0)}  misses ${p.misses}`);
@@ -622,6 +682,70 @@ function drawBatteryGauge(ctx, b, x, y, time) {
     ctx.fillStyle = COLORS.batteryEmpty;
     ctx.fillText('STALLED', x + 140, y + 15);
   }
+  ctx.restore();
+}
+
+/** The vent valve on the HUD (left-click target), top right of the roof band. */
+export const VENT_VALVE = { x: CANVAS_W - 46, y: 36, r: 20 };
+
+/**
+ * Temporary flask HUD (the full HUD comes later): heat bar with the warning
+ * line, spare flasks, and the clickable vent valve with its cooldown ring.
+ */
+function drawFlaskGauge(ctx, flask, carrying, mouse, time) {
+  const x = CANVAS_W - 250, y = 14;
+  const warn = flask.warning && carrying;
+  const shake = warn ? Math.sin(time * 60) * 1.5 : 0;
+  ctx.save();
+  ctx.font = font(12, 700);
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  ctx.fillStyle = warn ? COLORS.danger : COLORS.ink;
+  ctx.fillText(`FLASK ${Math.round(flask.temp)}°${carrying ? '' : ' (empty)'}`, x + shake, y + 6);
+  // Heat bar with the warning mark at HEAT.WARN_AT
+  const bw = 140, by = y + 16;
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+  ctx.fillRect(x + shake, by, bw, 12);
+  const t = flask.temp / HEAT.MAX;
+  ctx.fillStyle = t >= HEAT.WARN_AT / HEAT.MAX ? COLORS.heatHot : t >= 0.5 ? COLORS.heatWarm : COLORS.heatCool;
+  if (warn && Math.floor(time * 8) % 2) ctx.fillStyle = '#ffffff';
+  ctx.fillRect(x + 1 + shake, by + 1, (bw - 2) * t, 10);
+  ctx.fillStyle = COLORS.danger;
+  ctx.fillRect(x + bw * (HEAT.WARN_AT / HEAT.MAX), by - 2, 2, 16);
+  ctx.strokeStyle = COLORS.brass;
+  ctx.strokeRect(x + shake, by, bw, 12);
+  // Spare flasks (little bulbs)
+  for (let i = 0; i < HEAT.SPARES; i++) {
+    ctx.fillStyle = i < flask.spares ? COLORS.glassEdge : 'rgba(255, 255, 255, 0.12)';
+    ctx.beginPath(); ctx.arc(x + 8 + i * 16, by + 26, 5, 0, Math.PI * 2); ctx.fill();
+    ctx.fillRect(x + 6 + i * 16, by + 18, 4, 4);
+  }
+  // Vent valve: brass hand-wheel; glows when usable, cooldown ring otherwise
+  const { x: vx, y: vy, r } = VENT_VALVE;
+  const hover = mouse.overCircle(vx, vy, r);
+  if (flask.canVent && (hover || warn)) {
+    ctx.fillStyle = `rgba(255, 210, 110, ${hover ? 0.35 : 0.2 + Math.sin(time * 8) * 0.1})`;
+    ctx.beginPath(); ctx.arc(vx, vy, r + 6, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.strokeStyle = flask.canVent ? COLORS.brassLight : COLORS.brassDark;
+  ctx.lineWidth = 4;
+  ctx.beginPath(); ctx.arc(vx, vy, r - 4, 0, Math.PI * 2); ctx.stroke();
+  ctx.lineWidth = 3;
+  for (let k = 0; k < 3; k++) {
+    const a = k * (Math.PI / 3) + time * (hover ? 2 : 0);
+    ctx.beginPath(); ctx.moveTo(vx - Math.cos(a) * (r - 4), vy - Math.sin(a) * (r - 4)); ctx.lineTo(vx + Math.cos(a) * (r - 4), vy + Math.sin(a) * (r - 4)); ctx.stroke();
+  }
+  ctx.fillStyle = COLORS.copper;
+  ctx.beginPath(); ctx.arc(vx, vy, 5, 0, Math.PI * 2); ctx.fill();
+  if (flask.ventCooldown > 0) {
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.7)';
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(vx, vy, r + 2, -Math.PI / 2, -Math.PI / 2 + (1 - flask.ventCooldown / HEAT.VENT_COOLDOWN) * Math.PI * 2); ctx.stroke();
+  }
+  ctx.font = font(10, 700);
+  ctx.textAlign = 'center';
+  ctx.fillStyle = COLORS.inkDim;
+  ctx.fillText('VENT', vx, vy + r + 9);
   ctx.restore();
 }
 

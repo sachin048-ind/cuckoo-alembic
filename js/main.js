@@ -4,6 +4,7 @@
 
 import { CANVAS_W, CANVAS_H, COLORS, font } from './config.js';
 import { Game } from './game.js';
+import { initAudioUnlock } from './audio.js';
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
@@ -48,6 +49,9 @@ function drawPlaceholder() {
 }
 
 drawPlaceholder();
+
+// Sound starts on the first key press / click (browser autoplay rules).
+initAudioUnlock();
 
 const game = new Game(canvas);
 game.start();

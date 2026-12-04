@@ -41,6 +41,9 @@ export class Pendulum {
     this.rings = [];           // chime ripples { age }
   }
 
+  /** Venting while condensing: this stage loses `amount` purity. */
+  vent(amount) { this.rawPurity -= amount; }
+
   /** Purity of this fraction, 0–100. */
   get purity() { return Math.max(0, Math.min(100, this.rawPurity)); }
 

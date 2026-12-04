@@ -111,18 +111,22 @@ export const BATTERY = {
 // --------------------------------------------------------------------- heat
 // Each flask has a temperature 0–100; at MAX it overheats (bursts).
 export const HEAT = {
-  MAX: 100,
-  START: 20,
-  PASSIVE_RISE: 1.5,         // per second while the burner is lit (condensing)
-  COOLING: 3,                // per second when idle
-  VENT_AMOUNT: 35,           // removed by venting a flask (mouse click)
-  VENT_COOLDOWN: 2.5,        // s before the same flask can vent again
-  VENT_PURITY_COST: 0.08,    // venting loses some vapour: purity × (1 − cost)
-  WARN_AT: 70,               // flask glows and alarms
-  IMPACT_HEAT: 8,            // jostling: added to the carried flask by a hard impact
+  MAX: 100,                  // the flask CRACKS here
+  START: 20,                 // room temperature (a fresh flask)
+  CONDENSE_RATE: 6,          // /s while docked and condensing
+  DASH_RATE: 4,              // /s while dashing with a batch aboard
+  COOLING: 3,                // /s whenever nothing is heating the flask
+  IMPACT_HEAT: 8,            // jostling: a hard impact with a batch aboard
   IMPACT_SPEED: 140,         // px/s into a wall/obstacle that counts as a hard impact
   IMPACT_COOLDOWN: 0.25,     // s: one crash counts once (corners touch two surfaces)
+  VENT_AMOUNT: 30,           // heat removed by venting (left-click the valve)
+  VENT_PURITY_COST: 10,      // purity points the batch loses per vent
+  VENT_COOLDOWN: 3,          // s between vents
+  WARN_AT: 85,               // red warning: the flask shakes and hisses
+  HISS_INTERVAL: 0.7,        // s between hisses while in the warning zone
+  SPARES: 3,                 // spare flasks; a crack uses one, 0 left = game over
 };
+
 
 // ---------------------------------------------------------------- pendulum
 // The chime swings; pressing condense near the bottom of the swing is best.

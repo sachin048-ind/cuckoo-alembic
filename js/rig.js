@@ -30,6 +30,7 @@ export class Rig {
     this.lastHits = [];
     this.impactCooldown = 0;
     this.jostle = null;        // set for one frame after a hard impact: { speed, x, y }
+    this.flaskShake = 0;       // 0..1: the flask rattles in the heat warning zone (set by the game)
     this.docked = false;       // locked at a node: no driving until undocked
     this.snap = null;          // docking glide { fromX, fromY, fromH, toX, toY, toH, t }
   }
@@ -227,6 +228,14 @@ export class Rig {
     flask.addColorStop(0.35, 'rgba(200, 235, 255, 0.35)');
     flask.addColorStop(1, 'rgba(160, 210, 235, 0.25)');
     const slosh = Math.sin(time * 4 + this.wheelSpin * 0.05) * 1.5;
+    // Heat warning: the flask rattles and glows red.
+    const rattle = this.flaskShake > 0 ? (0.8 + this.flaskShake * 1.6) : 0;
+    ctx.save();
+    if (rattle) {
+      ctx.translate(Math.sin(time * 55) * rattle, Math.cos(time * 47) * rattle);
+      ctx.fillStyle = `rgba(255, 60, 30, ${0.25 + Math.sin(time * 12) * 0.15})`;
+      ctx.beginPath(); ctx.arc(3, 0, 15, 0, Math.PI * 2); ctx.fill();
+    }
     if (liquid) {
       // Batch liquid (its colour shows the stage and purity), sloshing as it drives
       ctx.globalAlpha = 0.45;
@@ -250,6 +259,7 @@ export class Rig {
     ctx.lineCap = 'butt';
     circle(ctx, 3, 0, 3.5, 'rgba(255, 255, 255, 0.7)');            // still-head cap
     circle(ctx, 1, -3, 2, 'rgba(255, 255, 255, 0.9)');             // highlight
+    ctx.restore();                                                  // end of the (rattling) flask
 
     ctx.restore();
   }
