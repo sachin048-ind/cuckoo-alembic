@@ -1,7 +1,7 @@
 // level2.js — "Cuckoo Hour" (hard).
 //
 // PROVISIONAL layout so the level loads; its own phase designs it properly.
-// Introduces the unsynchronised cuckoo weights (weightLanes).
+// Introduces the unsynchronised cuckoo weights (see weights.js).
 
 import { LEVEL_TUNING } from '../config.js';
 
@@ -36,8 +36,13 @@ export default {
     { x: 120, y: 560 },
     { x: 900, y: 560 },
   ],
-  weightLanes: [
-    { x: 340, y1: 90, y2: 610 },
-    { x: 690, y1: 90, y2: 610 },
+  // Cuckoo weights, unsynchronised (own periods and phases):
+  //   drop   { x, y } landing spot, `period` idle time, `down` seconds on the floor
+  //   swing  sweeps cx ± amp along height y with its own period
+  weights: [
+    { type: 'drop', x: 340, y: 300, period: 2.3, phase: 0.4, down: 2.0 },
+    { type: 'drop', x: 512, y: 300, period: 3.1, phase: 1.9, down: 1.6 },   // over the Clock Still's dock
+    { type: 'drop', x: 800, y: 330, period: 3.7, phase: 0.9, down: 2.6 },
+    { type: 'swing', cx: 512, y: 450, amp: 150, period: 2.9, phase: 0.6 },   // between the beams and the crates, clear of the spawn
   ],
 };

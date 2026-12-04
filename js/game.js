@@ -16,7 +16,7 @@
 // A "session" holds everything for one attempt at one level; restarting
 // builds a fresh one. Gameplay systems join the session in later phases.
 
-import { CANVAS_W, CANVAS_H, COLORS, MAX_DT, HEAT, BATTERY, ELIXIR, font } from './config.js';
+import { CANVAS_W, CANVAS_H, COLORS, MAX_DT, HEAT, BATTERY, ELIXIR, WEIGHTS, font } from './config.js';
 import { Input } from './input.js';
 import { Arena } from './arena.js';
 import { Rig } from './rig.js';
@@ -26,6 +26,8 @@ import { DualBattery } from './battery.js';
 import { sfx } from './audio.js';
 import { buildHudView, drawHud, VENT_VALVE } from './hud.js';
 import { Tips, drawTipBanner } from './tips.js';
+import { createWeights } from './weights.js';
+import { circleCircleContact, applyContact } from './collision.js';
 import { createNodes, toRoman } from './node.js';
 import { Pendulum, drawPendulumPanel, GRADE } from './pendulum.js';
 import { Batch, buildChain, classifyElixir, ELIXIR_GRADE } from './elixir.js';
@@ -128,7 +130,11 @@ function createStates(g) {
         // Battery: Q swaps cells; driving / dashing drain the active cell;
         // a charging pad under the rig fills the inactive cell.
         if (I.wasPressed('swapCell') && s.battery.swap()) s.stats.swaps++;
-        const throttle = !docked && I.isDown('throttle'), brake = !docked && I.isDown('brake');
+        // A weight hit stuns the rig: no driving until it wears off.
+        s.rig.stun = Math.max(0, s.rig.stun - dt);
+        s.rig.invuln = Math.max(0, s.rig.invuln - dt);
+        const canDrive = !docked && s.rig.stun <= 0;
+        const throttle = canDrive && I.isDown('throttle'), brake = canDrive && I.isDown('brake');
         const dashing = !docked && I.isDown('dash') && throttle && s.battery.canDash();
         s.battery.update(dt, {
           driving: throttle || brake,
@@ -141,7 +147,7 @@ function createStates(g) {
         const controls = {
           throttle,
           brake,
-          steer: (I.isDown('right') ? 1 : 0) - (I.isDown('left') ? 1 : 0),
+          steer: canDrive ? (I.isDown('right') ? 1 : 0) - (I.isDown('left') ? 1 : 0) : 0,
           power: s.battery.powerFactor(dashing),
         };
         s.dashing = dashing;
@@ -168,6 +174,9 @@ function createStates(g) {
           }
         }
         if (cracked && g.crackFlask()) return;   // true = out of spares (game over)
+
+        // Cuckoo weights (Level 2): unsynchronised drops and swings.
+        if (g.updateWeights(dt)) return;          // true = a hit cracked the last flask
 
         // Counters the tips (and later the run log) read.
         if (dashing) s.stats.dashTime += dt;
@@ -370,7 +379,8 @@ export class Game {
       rig: new Rig(level.spawn),
       flask: new Flask({ spares: level.spares }),   // the flask carrying the batch
       tips: level.tips ? new Tips(level.tips) : null,   // Level 1 step-by-step banner
-      stats: { chimes: 0, vents: 0, swaps: 0, dashTime: 0, chargeTime: 0 },   // for tips and the run log
+      stats: { chimes: 0, vents: 0, swaps: 0, dashTime: 0, chargeTime: 0, weightHits: 0 },   // for tips and the run log
+      weights: createWeights(level),     // CuckooWeight hazards (none in Level 1)
       battery: new DualBattery(),
       hissTimer: 0,
       nodes: createNodes(arena.nodes),   // AlembicNodes, linked I -> II -> …
@@ -524,6 +534,68 @@ export class Game {
     return false;
   }
 
+  /**
+   * Cuckoo weights: advance their own clocks, call on the warning, force an
+   * undock when one lands on the docked node's dock, block the rig while
+   * dropped, and hit it while falling / swinging.
+   * Returns true if a hit cracked the last flask (game over).
+   */
+  updateWeights(dt) {
+    const s = this.session, rig = s.rig;
+    for (const w of s.weights) {
+      w.update(dt);
+      if (w.events.warned) sfx.cuckoo();
+      if (w.events.landed && s.dockedNode && w.coversDock(s.dockedNode)) {
+        this.forceUndock('A weight dropped on the dock: forced to undock!');
+      }
+      // Dropped weights are solid obstacles.
+      if (w.solid && !rig.docked) {
+        const c = circleCircleContact(rig.x, rig.y, rig.radius, w.x, w.y, w.radius);
+        if (c) applyContact(rig, c, 0.3);
+      }
+      // Falling / swinging weights hurt.
+      if (w.damaging && rig.invuln <= 0 && Math.hypot(rig.x - w.x, rig.y - w.y) < rig.radius + w.radius) {
+        if (this.hitByWeight(w)) return true;
+      }
+    }
+    return false;
+  }
+
+  /** Knocked back, stunned 1 s, +20 heat (with a batch aboard). True = game over. */
+  hitByWeight(w) {
+    const s = this.session, rig = s.rig;
+    if (rig.docked) this.forceUndock();
+    // Shove away from the weight; dead centre: straight back from the rig's facing.
+    let dx = rig.x - w.x, dy = rig.y - w.y, len = Math.hypot(dx, dy);
+    if (len < 1) { dx = -Math.cos(rig.heading); dy = -Math.sin(rig.heading); len = 1; }
+    rig.vx = (dx / len) * WEIGHTS.KNOCKBACK_SPEED;
+    rig.vy = (dy / len) * WEIGHTS.KNOCKBACK_SPEED;
+    rig.stun = WEIGHTS.STUN_TIME;
+    rig.invuln = WEIGHTS.HIT_INVULN;
+    s.stats.weightHits++;
+    sfx.clang();
+    s.effects.impactSparks(rig.x, rig.y, 18);
+    s.effects.popup('STRUCK BY A WEIGHT', COLORS.copperLight, { size: 28, life: 1.2 });
+    if (s.batch) {
+      s.effects.floatText(rig.x, rig.y - 34, `+${WEIGHTS.HIT_HEAT}° · stunned`, COLORS.heatHot);
+      if (s.flask.addHeat(WEIGHTS.HIT_HEAT, this.clock)) return this.crackFlask();
+    } else {
+      s.effects.floatText(rig.x, rig.y - 34, 'Stunned!', COLORS.copperLight);
+    }
+    return false;
+  }
+
+  /** Undock without the player pressing E (a weight landed on the dock). */
+  forceUndock(message = null) {
+    const s = this.session, node = s.dockedNode;
+    if (!node) return;
+    if (node.condense?.complete) node.condense = null;
+    node.docked = false;
+    s.dockedNode = null;
+    s.rig.undock();
+    if (message) s.effects.floatText(s.rig.x, s.rig.y - 50, message, COLORS.danger);
+  }
+
   /** True while the rig's centre is on a charging pad. */
   rigOnChargingPad() {
     const { rig, arena } = this.session;
@@ -567,6 +639,7 @@ export class Game {
     for (const n of s.nodes) n.draw(ctx, this.clock);   // stills, stage badges, dock glow
     s.effects.drawBelow(ctx);       // steam trail on the floor behind the rig
     s.rig.draw(ctx, this.clock, s.batch ? s.batch.color : null);
+    for (const w of s.weights) w.draw(ctx, this.clock);   // hanging / falling / swinging weights
     if (s.dockedNode?.condense) drawPendulumPanel(ctx, s.dockedNode.condense, s.dockedNode, this.clock);
     s.effects.drawAbove(ctx);       // impact sparks, floating texts
     if (this.showHitboxes) this.renderHitboxes(ctx);
@@ -600,8 +673,15 @@ export class Game {
     for (const n of s.nodes) { ctx.beginPath(); ctx.arc(n.dock.x, n.dock.y, n.dockRadius, 0, Math.PI * 2); ctx.stroke(); }
     for (const p of a.chargingPads) { ctx.beginPath(); ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2); ctx.stroke(); }
     ctx.strokeStyle = '#ff4aff';
-    for (const l of a.weightLanes) { ctx.beginPath(); ctx.moveTo(l.x, l.y1); ctx.lineTo(l.x, l.y2); ctx.stroke(); }
+    for (const l of a.weightLanes) {
+      ctx.beginPath(); ctx.moveTo(l.x, l.y1); ctx.lineTo(l.x, l.y2); ctx.stroke();
+      if (l.swing) { ctx.beginPath(); ctx.moveTo(l.swing.x1, l.swing.y); ctx.lineTo(l.swing.x2, l.swing.y); ctx.stroke(); }
+    }
     ctx.setLineDash([]);
+    for (const w of s.weights) {           // weights: red = damaging, orange = solid, grey = harmless
+      ctx.strokeStyle = w.damaging ? '#ff2a2a' : w.solid ? '#ffa04a' : 'rgba(200, 200, 200, 0.5)';
+      ctx.beginPath(); ctx.arc(w.x, w.y, w.radius, 0, Math.PI * 2); ctx.stroke();
+    }
     ctx.strokeStyle = '#4aff6a';
     ctx.beginPath(); ctx.arc(r.x, r.y, r.radius, 0, Math.PI * 2); ctx.stroke();
     ctx.beginPath(); ctx.moveTo(r.x, r.y); ctx.lineTo(r.x + Math.cos(r.heading) * r.radius, r.y + Math.sin(r.heading) * r.radius); ctx.stroke();
@@ -636,6 +716,7 @@ export class Game {
       if (p) lines.push(`pendulum ${(p.angle * 180 / Math.PI).toFixed(1)}° zone ${(p.chimeAngle * 180 / Math.PI).toFixed(0)}±${(p.halfWidth * 180 / Math.PI).toFixed(1)}° period ${p.period}s  chimes ${p.chimes.join(',') || '—'}  purity ${p.purity.toFixed(0)}  misses ${p.misses}`);
       const bt = s.batch;
       lines.push(`batch ${bt ? `stage ${bt.stage}/${bt.totalStages} purity ${bt.purity.toFixed(0)}% next ${bt.nextNode?.id ?? '—'}` : '—'}   elixirs ${s.elixirLog.map((e) => `${e.grade}:${e.purity}`).join(' ') || '—'}`);
+      if (s.weights.length) lines.push(`weights ${s.weights.map((w) => (w.type === 'swing' ? 'swing' : w.state)).join(' ')}   rig stun ${r.stun.toFixed(2)} invuln ${r.invuln.toFixed(2)}`);
       const b = s.battery;
       lines.push(`battery A ${b.cellA.toFixed(1)}  B ${b.cellB.toFixed(1)}  active ${b.activeCell}  swap cd ${b.swapCooldown.toFixed(2)}${s.dashing ? '  DASH' : ''}${b.charging ? '  CHARGING' : ''}${b.stalled ? '  STALLED' : ''}`);
       const a = s.arena;

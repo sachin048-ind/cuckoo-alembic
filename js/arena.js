@@ -6,7 +6,7 @@
 //   nodes[]        alembic nodes { id, label, x, y, radius, dock: { x, y } }
 //   pipes[]        copper pipes { from, to, points: [{x,y}, ...] } (decorative)
 //   chargingPads[] { x, y, radius }
-//   weightLanes[]  cuckoo-weight drop lanes { x, y1, y2 } (Level 2)
+//   weightLanes[]  cuckoo-weight lanes { x, y1, y2, swing? } (from level.weights)
 //   render(ctx, time)
 //
 // Static art (floor, roof beams, gear decorations, obstacles, pipes, node
@@ -365,7 +365,10 @@ export class Arena {
       points: [byId.get(p.from), ...(p.via ?? []), byId.get(p.to)].filter(Boolean).map(({ x, y }) => ({ x, y })),
     }));
     this.chargingPads = (level.chargingPads ?? []).map((p) => ({ ...p, radius: p.radius ?? PAD_RADIUS }));
-    this.weightLanes = (level.weightLanes ?? []).map((l) => ({ ...l }));
+    // Lanes of the cuckoo weights (roof hooks, F4 view): from level.weights.
+    this.weightLanes = (level.weights ?? []).map((w) => (w.type === 'swing'
+      ? { x: w.cx, y1: ROOF_H, y2: w.y, swing: { x1: w.cx - w.amp, x2: w.cx + w.amp, y: w.y } }
+      : { x: w.x, y1: ROOF_H, y2: w.y }));
   }
 
   /** Offscreen canvas with every static element, built once per level. */

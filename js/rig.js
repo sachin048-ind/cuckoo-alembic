@@ -31,6 +31,8 @@ export class Rig {
     this.impactCooldown = 0;
     this.jostle = null;        // set for one frame after a hard impact: { speed, x, y }
     this.flaskShake = 0;       // 0..1: the flask rattles in the heat warning zone (set by the game)
+    this.stun = 0;             // s left stunned (no driving) after a weight hit
+    this.invuln = 0;           // s of grace after a hit
     this.docked = false;       // locked at a node: no driving until undocked
     this.snap = null;          // docking glide { fromX, fromY, fromH, toX, toY, toH, t }
   }
@@ -173,6 +175,7 @@ export class Rig {
    * @param liquid  flask liquid colour (the batch), or null for an empty flask
    */
   draw(ctx, time = 0, liquid = null) {
+    if (this.invuln > 0 && this.stun <= 0 && Math.floor(time * 14) % 2 === 0) return;   // grace blink
     ctx.save();
     ctx.translate(this.x, this.y);
 
@@ -262,6 +265,14 @@ export class Rig {
     ctx.restore();                                                  // end of the (rattling) flask
 
     ctx.restore();
+
+    // Stunned: little sparks circling over the cart.
+    if (this.stun > 0) {
+      for (let i = 0; i < 3; i++) {
+        const a = time * 6 + (i * Math.PI * 2) / 3;
+        circle(ctx, this.x + Math.cos(a) * 16, this.y - 26 + Math.sin(a) * 5, 2.6, i % 2 ? '#ffe27a' : '#ffffff');
+      }
+    }
   }
 }
 

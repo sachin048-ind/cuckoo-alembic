@@ -148,14 +148,16 @@ export const PENDULUM = {
 
 // ------------------------------------------------------------ cuckoo weights
 export const WEIGHTS = {
-  RADIUS: 18,                // collision circle of a hanging weight
-  DROP_SPEED: 260,           // px/s
-  RISE_SPEED: 90,            // px/s
-  WARN_TIME: 0.8,            // s of shadow warning before a drop
-  HIT_BATTERY_COST: 30,      // charge lost when struck
-  HIT_HEAT: 20,              // heat added to every carried flask when struck
-  STUN_TIME: 0.6,            // s the rig cannot drive after a hit
+  RADIUS: 20,                // px: weight hitbox (circle)
+  WARN_TIME: 0.8,            // s: chain rattles, shadow grows, cuckoo pops out
+  FALL_TIME: 0.12,           // s: the drop itself (damages whatever is under it)
+  RAISE_TIME: 0.5,           // s: winched back up (harmless)
+  HIT_HEAT: 20,              // heat added to the flask (with a batch aboard)
+  STUN_TIME: 1.0,            // s the rig cannot drive after a hit
+  HIT_INVULN: 1.4,           // s of grace after a hit (no double hits from one swing)
+  KNOCKBACK_SPEED: 280,      // px/s shove away from the weight
 };
+
 
 // ------------------------------------------------------------------ elixirs
 export const ELIXIR = {

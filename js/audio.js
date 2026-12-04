@@ -1,6 +1,7 @@
 // audio.js — synthesised sound effects (Web Audio API, no files).
 //
-// So far: the flask's warning hiss, the vent whoosh and the crack. The full
+// So far: the flask's warning hiss, the vent whoosh, the crack, the cuckoo
+// call and the weight clang. The full
 // sound set (chimes, cuckoo calls, engine…) joins in the audio phase.
 // Browsers block audio until the player interacts, so the AudioContext is only
 // created on the first key press / click (initAudioUnlock); before that every
@@ -73,6 +74,16 @@ function tone(freq, duration, { type = 'sine', volume = 0.1, delay = 0, slideTo 
 }
 
 export const sfx = {
+  /** "Cu-ckoo": two soft falling notes (a weight is about to drop). */
+  cuckoo: () => {
+    tone(784, 0.22, { type: 'triangle', volume: 0.16 });
+    tone(622, 0.32, { type: 'triangle', volume: 0.16, delay: 0.24 });
+  },
+  /** A brass weight striking: inharmonic metallic partials. */
+  clang: () => {
+    [220, 587, 931, 1460].forEach((f, i) => tone(f, 0.6 - i * 0.1, { type: 'sine', volume: 0.12 / (i + 1) }));
+    noise(0.08, { type: 'bandpass', freq: 1800, volume: 0.25 });
+  },
   /** Steam hiss from an overheating flask. */
   hiss: () => noise(0.45, { type: 'highpass', freq: 4200, volume: 0.12 }),
   /** Venting: a falling whoosh of steam. */
