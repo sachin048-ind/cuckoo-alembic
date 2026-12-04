@@ -1,0 +1,435 @@
+// game.js — Game: main loop, state machine and level sessions.
+//
+// Loop: requestAnimationFrame with delta time clamped to MAX_DT (50 ms), so a
+// background tab or a hitch never teleports anything.
+//
+// States, each { enter(params), update(dt), render(ctx), exit() }:
+//
+//   MENU ─Enter─▶ BRIEFING ─Enter─▶ PLAYING ◀─P─▶ PAUSED
+//                                     │ goal met ─▶ LEVEL_COMPLETE ─Enter─▶ BRIEFING (next) / VICTORY
+//                                     │ failed   ─▶ GAME_OVER
+//   R (or the Restart button) restarts instantly from any state: the current
+//   level straight into PLAYING (Level 1 from MENU / VICTORY).
+//   The game pauses automatically when the window loses focus.
+//
+// A "session" holds everything for one attempt at one level; restarting
+// builds a fresh one. Gameplay systems join the session in later phases.
+
+import { CANVAS_W, CANVAS_H, COLORS, MAX_DT, font } from './config.js';
+import { Input } from './input.js';
+import level1 from './levels/level1.js';
+import level2 from './levels/level2.js';
+
+export const LEVELS = [level1, level2];
+
+export const STATE = Object.freeze({
+  MENU: 'MENU',
+  BRIEFING: 'BRIEFING',
+  PLAYING: 'PLAYING',
+  PAUSED: 'PAUSED',
+  LEVEL_COMPLETE: 'LEVEL_COMPLETE',
+  GAME_OVER: 'GAME_OVER',
+  VICTORY: 'VICTORY',
+});
+
+// ==========================================================================
+// States
+// ==========================================================================
+
+function createStates(g) {
+  return {
+    // ------------------------------------------------------------- MENU
+    [STATE.MENU]: {
+      enter() { g.session = null; },
+      update() {
+        if (g.input.wasPressed('confirm')) g.changeState(STATE.BRIEFING, { levelIndex: 0 });
+      },
+      render(ctx) {
+        g.drawBackdrop(ctx);
+        drawTitle(ctx, CANVAS_W / 2, 230);
+        if (Math.floor(g.clock * 1.6) % 2 === 0) {
+          centerText(ctx, 'Press ENTER', CANVAS_W / 2, 360, font(28, 700), COLORS.brassLight);
+        }
+        centerText(ctx, 'R: instant start  ·  P: pause  ·  F3: debug', CANVAS_W / 2, 560, font(15), COLORS.inkDim);
+      },
+      exit() {},
+    },
+
+    // --------------------------------------------------------- BRIEFING
+    // Level goals before play. A fresh session is built here.
+    [STATE.BRIEFING]: {
+      enter({ levelIndex = 0 } = {}) { g.session = g.createSession(levelIndex); },
+      update() {
+        const I = g.input;
+        if (I.wasPressed('confirm')) g.changeState(STATE.PLAYING);
+        else if (I.wasPressed('quit')) g.changeState(STATE.MENU);
+      },
+      render(ctx) {
+        g.drawBackdrop(ctx);
+        const L = g.session.level;
+        drawPanel(ctx, 262, 150, 500, 340);
+        centerText(ctx, `Level ${L.id} · ${L.tag}`, CANVAS_W / 2, 200, font(16, 700), COLORS.copperLight);
+        centerText(ctx, L.name, CANVAS_W / 2, 245, font(40, 700), COLORS.brassLight);
+        centerText(ctx, `Brew ${L.elixirsRequired} pure elixirs`, CANVAS_W / 2, 310, font(20), COLORS.ink);
+        centerText(ctx, `Time limit: ${L.timeLimit} s`, CANVAS_W / 2, 345, font(20), COLORS.ink);
+        centerText(ctx, 'Press ENTER to begin', CANVAS_W / 2, 440, font(20, 700), COLORS.brassLight);
+      },
+      exit() {},
+    },
+
+    // ---------------------------------------------------------- PLAYING
+    [STATE.PLAYING]: {
+      enter() {},
+      update(dt) {
+        const s = g.session, I = g.input;
+        if (I.wasPressed('pause')) { g.changeState(STATE.PAUSED); return; }
+
+        // Debug shortcuts to reach the end screens (only with F3 open).
+        if (g.debug && I.wasPressed('debugWin')) { g.completeLevel(); return; }
+        if (g.debug && I.wasPressed('debugLose')) { g.changeState(STATE.GAME_OVER, { reason: 'overheat' }); return; }
+
+        s.elapsed += dt;
+        if (s.timeLeft <= 0) g.changeState(STATE.GAME_OVER, { reason: 'time' });
+      },
+      render(ctx) { g.renderPlaying(ctx); },
+      exit() {},
+    },
+
+    // ----------------------------------------------------------- PAUSED
+    [STATE.PAUSED]: {
+      enter() { g.input.clear(); },   // forget held driving keys
+      update() {
+        const I = g.input;
+        if (I.wasPressed('pause')) g.changeState(STATE.PLAYING);
+        else if (I.wasPressed('quit')) g.changeState(STATE.MENU);
+      },
+      render(ctx) {
+        g.renderPlaying(ctx);
+        dim(ctx, 0.55);
+        drawPanel(ctx, 337, 210, 350, 220);
+        centerText(ctx, 'Paused', CANVAS_W / 2, 265, font(40, 700), COLORS.brassLight);
+        centerText(ctx, 'P: resume  ·  R: restart  ·  Q: menu', CANVAS_W / 2, 340, font(17), COLORS.ink);
+      },
+      exit() {},
+    },
+
+    // --------------------------------------------------- LEVEL_COMPLETE
+    [STATE.LEVEL_COMPLETE]: {
+      enter() {},
+      update() {
+        const I = g.input;
+        if (I.wasPressed('confirm')) g.nextLevel();
+        else if (I.wasPressed('quit')) g.changeState(STATE.MENU);
+      },
+      render(ctx) {
+        g.renderPlaying(ctx);
+        dim(ctx, 0.5);
+        const hasNext = g.session.index + 1 < LEVELS.length;
+        drawPanel(ctx, 287, 170, 450, 300);
+        centerText(ctx, 'Level complete!', CANVAS_W / 2, 235, font(40, 700), COLORS.brassLight);
+        centerText(ctx, `Time left: ${formatTime(g.session.timeLeft)}`, CANVAS_W / 2, 300, font(20), COLORS.ink);
+        centerText(ctx, hasNext ? 'Press ENTER for the next level' : 'Press ENTER to finish',
+          CANVAS_W / 2, 400, font(20, 700), COLORS.brassLight);
+      },
+      exit() {},
+    },
+
+    // -------------------------------------------------------- GAME_OVER
+    [STATE.GAME_OVER]: {
+      enter({ reason = 'time' } = {}) { g.gameOverReason = reason; },
+      update() {
+        // R (global) restarts instantly; Enter or Q goes to the menu.
+        if (g.input.wasPressed('confirm', 'quit')) g.changeState(STATE.MENU);
+      },
+      render(ctx) {
+        g.renderPlaying(ctx);
+        dim(ctx, 0.6, '#2a0a04');
+        drawPanel(ctx, 287, 170, 450, 300);
+        const why = {
+          time: 'The clock struck the hour before you finished.',
+          overheat: 'A flask overheated and burst.',
+          battery: 'Both battery cells ran dry.',
+        }[g.gameOverReason] ?? 'The brew is ruined.';
+        centerText(ctx, 'Game over', CANVAS_W / 2, 235, font(40, 700), COLORS.danger);
+        centerText(ctx, why, CANVAS_W / 2, 300, font(18), COLORS.ink);
+        centerText(ctx, 'Press R to restart', CANVAS_W / 2, 400, font(20, 700), COLORS.brassLight);
+      },
+      exit() {},
+    },
+
+    // ---------------------------------------------------------- VICTORY
+    [STATE.VICTORY]: {
+      enter() {},
+      update() {
+        if (g.input.wasPressed('confirm', 'quit')) g.changeState(STATE.MENU);
+      },
+      render(ctx) {
+        g.drawBackdrop(ctx);
+        drawTitle(ctx, CANVAS_W / 2, 200);
+        drawPanel(ctx, 287, 280, 450, 190);
+        centerText(ctx, 'Every elixir brewed!', CANVAS_W / 2, 330, font(30, 700), COLORS.brassLight);
+        centerText(ctx, 'Press R to play again  ·  ENTER for the menu', CANVAS_W / 2, 410, font(17), COLORS.ink);
+      },
+      exit() {},
+    },
+  };
+}
+
+// ==========================================================================
+// Game
+// ==========================================================================
+
+export class Game {
+  constructor(canvas) {
+    this.ctx = canvas.getContext('2d');
+    this.input = new Input();
+    this.input.bindButton(document.getElementById('restart-btn'), 'restart');
+
+    this.clock = 0;              // global animation clock (seconds)
+    this.session = null;
+    this.gameOverReason = null;
+
+    // F3 debug overlay
+    this.debug = false;
+    this.fps = 0;
+    this.fpsFrames = 0;
+    this.fpsTimer = 0;
+    this.frameMs = 0;
+    this.lastDt = 0;
+
+    // Pause automatically when the tab is hidden or the window loses focus.
+    window.addEventListener('blur', () => this.autoPause());
+    document.addEventListener('visibilitychange', () => { if (document.hidden) this.autoPause(); });
+
+    this.states = createStates(this);
+    this.stateName = null;
+    this.state = null;
+    this.changeState(STATE.MENU);
+  }
+
+  // -------------------------------------------------------------- loop
+
+  /** Starts the requestAnimationFrame loop. */
+  start() {
+    let last = null;
+    const frame = (now) => {
+      const raw = last === null ? 0 : (now - last) / 1000;
+      last = now;
+      this.trackFps(raw);
+      this.update(Math.min(raw, MAX_DT));   // clamp to 50 ms
+      this.render();
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  }
+
+  trackFps(raw) {
+    this.frameMs = raw * 1000;
+    this.fpsFrames++;
+    this.fpsTimer += raw;
+    if (this.fpsTimer >= 0.5) {
+      this.fps = Math.round(this.fpsFrames / this.fpsTimer);
+      this.fpsFrames = 0;
+      this.fpsTimer = 0;
+    }
+  }
+
+  changeState(name, params = {}) {
+    this.state?.exit();
+    this.stateName = name;
+    this.state = this.states[name];
+    this.state.enter(params);
+  }
+
+  is(name) { return this.stateName === name; }
+
+  update(dt) {
+    this.clock += dt;
+    this.lastDt = dt;
+    const I = this.input;
+    if (I.wasPressed('debug')) this.debug = !this.debug;
+    if (I.wasPressed('restart')) this.restart();   // instant restart from any state
+    else this.state.update(dt);
+    I.endFrame();
+  }
+
+  render() {
+    const ctx = this.ctx;
+    ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
+    this.state.render(ctx);
+    if (this.debug) this.renderDebug(ctx);
+  }
+
+  // ---------------------------------------------------------- sessions
+
+  createSession(index) {
+    const level = LEVELS[index];
+    return {
+      index,
+      level,
+      elapsed: 0,
+      elixirs: 0,        // pure elixirs brewed (gameplay arrives in later phases)
+      score: 0,
+      get timeLeft() { return Math.max(0, level.timeLimit - this.elapsed); },
+    };
+  }
+
+  /**
+   * R / Restart button: straight back into play on a fresh session.
+   * The current level from any in-level state; Level 1 from MENU / VICTORY.
+   */
+  restart() {
+    const fromStart = !this.session || this.is(STATE.MENU) || this.is(STATE.VICTORY);
+    const index = fromStart ? 0 : this.session.index;
+    this.session = this.createSession(index);
+    this.changeState(STATE.PLAYING);
+  }
+
+  completeLevel() { this.changeState(STATE.LEVEL_COMPLETE); }
+
+  nextLevel() {
+    const next = this.session.index + 1;
+    if (next < LEVELS.length) this.changeState(STATE.BRIEFING, { levelIndex: next });
+    else this.changeState(STATE.VICTORY);
+  }
+
+  autoPause() {
+    if (this.is(STATE.PLAYING)) this.changeState(STATE.PAUSED);
+  }
+
+  // ---------------------------------------------------------- drawing
+
+  /** The attic backdrop (placeholder until the arena phase). */
+  drawBackdrop(ctx) {
+    if (!this.backdrop) this.backdrop = buildBackdrop();
+    ctx.drawImage(this.backdrop, 0, 0);
+  }
+
+  renderPlaying(ctx) {
+    const s = this.session;
+    this.drawBackdrop(ctx);
+    centerText(ctx, `${s.level.name}`, CANVAS_W / 2, CANVAS_H / 2 - 20, font(34, 700), COLORS.brassLight);
+    centerText(ctx, 'The rig, nodes and alembics arrive in the next phases.', CANVAS_W / 2, CANVAS_H / 2 + 24, font(17), COLORS.inkDim);
+    // Temporary timer readout (the full HUD comes later).
+    const warn = s.timeLeft <= 15;
+    centerText(ctx, formatTime(s.timeLeft), CANVAS_W / 2, 40, font(28, 700), warn ? COLORS.danger : COLORS.brassLight);
+  }
+
+  /** F3 overlay: FPS, frame time, state and key session variables. */
+  renderDebug(ctx) {
+    const s = this.session;
+    const lines = [
+      `FPS ${this.fps}   frame ${this.frameMs.toFixed(1)} ms   dt ${(this.lastDt * 1000).toFixed(1)} ms`,
+      `state ${this.stateName}`,
+    ];
+    if (s) {
+      lines.push(`level ${s.level.id} "${s.level.name}"`);
+      lines.push(`elapsed ${s.elapsed.toFixed(2)} s   left ${s.timeLeft.toFixed(2)} s`);
+      lines.push(`elixirs ${s.elixirs}/${s.level.elixirsRequired}   score ${s.score}`);
+    }
+    if (this.is(STATE.PLAYING)) lines.push('F6 win level · F7 lose (debug)');
+
+    ctx.save();
+    ctx.font = '12px ui-monospace, Consolas, monospace';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    const w = Math.max(...lines.map((l) => ctx.measureText(l).width)) + 16;
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.75)';
+    ctx.fillRect(8, 8, w, lines.length * 16 + 10);
+    ctx.fillStyle = this.fps >= 55 ? '#8ef08a' : this.fps >= 30 ? '#ffd35a' : '#ff6b5a';
+    lines.forEach((l, i) => ctx.fillText(l, 16, 13 + i * 16));
+    ctx.restore();
+  }
+}
+
+// ==========================================================================
+// Drawing helpers (screens are drawn on the canvas, no DOM overlays)
+// ==========================================================================
+
+const formatTime = (sec) => {
+  const t = Math.max(0, Math.ceil(sec));
+  return `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`;
+};
+
+function centerText(ctx, text, x, y, fontStr, color) {
+  ctx.font = fontStr;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = COLORS.shadow;
+  ctx.fillText(text, x + 2, y + 2);
+  ctx.fillStyle = color;
+  ctx.fillText(text, x, y);
+}
+
+function dim(ctx, alpha, color = '#000000') {
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = color;
+  ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+  ctx.restore();
+}
+
+/** Brass-framed dark-wood panel with corner rivets. */
+function drawPanel(ctx, x, y, w, h) {
+  ctx.save();
+  ctx.fillStyle = COLORS.shadow;
+  ctx.fillRect(x + 6, y + 8, w, h);
+  const wood = ctx.createLinearGradient(0, y, 0, y + h);
+  wood.addColorStop(0, COLORS.woodMid);
+  wood.addColorStop(1, COLORS.wood);
+  ctx.fillStyle = wood;
+  ctx.fillRect(x, y, w, h);
+  ctx.lineWidth = 6;
+  ctx.strokeStyle = COLORS.brass;
+  ctx.strokeRect(x + 3, y + 3, w - 6, h - 6);
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = COLORS.brassLight;
+  ctx.strokeRect(x + 9, y + 9, w - 18, h - 18);
+  for (const [rx, ry] of [[x + 14, y + 14], [x + w - 14, y + 14], [x + 14, y + h - 14], [x + w - 14, y + h - 14]]) {
+    ctx.fillStyle = COLORS.copper;
+    ctx.beginPath(); ctx.arc(rx, ry, 4, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawTitle(ctx, x, y) {
+  ctx.save();
+  ctx.font = font(72, 700);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = COLORS.copperDark;
+  ctx.fillText('Cuckoo Alembic', x + 3, y + 4);
+  const brass = ctx.createLinearGradient(0, y - 40, 0, y + 30);
+  brass.addColorStop(0, COLORS.brassLight);
+  brass.addColorStop(0.55, COLORS.brass);
+  brass.addColorStop(1, COLORS.brassDark);
+  ctx.fillStyle = brass;
+  ctx.fillText('Cuckoo Alembic', x, y);
+  ctx.restore();
+}
+
+/** Pre-rendered attic placeholder: wood floor boards, rafters, vignette. */
+function buildBackdrop() {
+  const c = document.createElement('canvas');
+  c.width = CANVAS_W;
+  c.height = CANVAS_H;
+  const g = c.getContext('2d');
+  // Floor boards
+  for (let y = 0, i = 0; y < CANVAS_H; y += 40, i++) {
+    g.fillStyle = i % 2 ? COLORS.wood : COLORS.woodMid;
+    g.fillRect(0, y, CANVAS_W, 40);
+    g.fillStyle = COLORS.woodGrain;
+    g.fillRect(0, y + 38, CANVAS_W, 2);
+    for (let x = (i * 137) % 260; x < CANVAS_W; x += 260) g.fillRect(x, y, 2, 40);   // board joints
+  }
+  // Rafter shadows
+  g.fillStyle = 'rgba(0, 0, 0, 0.22)';
+  for (let x = 120; x < CANVAS_W; x += 260) g.fillRect(x, 0, 34, CANVAS_H);
+  // Vignette
+  const v = g.createRadialGradient(CANVAS_W / 2, CANVAS_H / 2, CANVAS_H * 0.35, CANVAS_W / 2, CANVAS_H / 2, CANVAS_W * 0.7);
+  v.addColorStop(0, 'rgba(0, 0, 0, 0)');
+  v.addColorStop(1, 'rgba(0, 0, 0, 0.6)');
+  g.fillStyle = v;
+  g.fillRect(0, 0, CANVAS_W, CANVAS_H);
+  return c;
+}
