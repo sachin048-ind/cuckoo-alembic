@@ -21,7 +21,7 @@ import { toRoman } from './node.js';
 export const TOP_BAR = { x: 6, y: 6, w: CANVAS_W - 12, h: 54 };
 const LEFT = { x: 4, y: 84, w: 66, h: 214 };            // battery column
 const RIGHT = { x: CANVAS_W - 70, y: 84, w: 66, h: 300 }; // heat column
-const BATCH = { x: 76, y: CANVAS_H - 70, w: 240, h: 62 };   // batch panel
+const BATCH = { x: 76, y: CANVAS_H - 70, w: 300, h: 62 };   // batch panel
 
 /** The VENT valve (left-click target), at the bottom of the heat column. */
 export const VENT_VALVE = { x: RIGHT.x + RIGHT.w / 2, y: RIGHT.y + RIGHT.h - 34, r: 20 };
@@ -59,6 +59,8 @@ export function buildHudView(s, clock, mouse) {
       purityFrac: bt.purity / 100,
       color: bt.color,
       next: bt.nextNode ? `${bt.nextNode.label} (${bt.nextNode.stageLabel})` : '',
+      // Swift-delivery countdown while the batch is on its way to the next still.
+      legLeft: s.scoring.leg ? s.scoring.leg.target - (s.elapsed - s.scoring.leg.startedAt) : null,
       hasStages: bt.stage > 0,
     };
   }
@@ -69,6 +71,8 @@ export function buildHudView(s, clock, mouse) {
     elixirsDone: s.elixirs >= level.elixirsRequired,
     timer: { text: mmss(s.timeLeft), danger, pulse: danger ? (Math.sin(clock * 8) + 1) / 2 : 0 },
     score: String(s.score),
+    combo: { count: s.scoring.combo, mult: s.scoring.multiplier, show: s.scoring.combo >= 2 },
+    swiftStreak: s.scoring.swiftStreak,
     spares: { left: f.spares, total: level.spares ?? HEAT.SPARES },
 
     battery: {
@@ -202,6 +206,12 @@ function drawTopBar(ctx, v) {
     value(ctx, v.timer.text, w / 2 + x, mid + 8, 26, COLORS.brassLight, 'center');
   }
   ctx.restore();
+  // Combo (consecutive PERFECT chimes) and swift-delivery streak
+  if (v.combo.show) {
+    label(ctx, 'COMBO', x + 400, mid - 12, 10, '#ffe27a');
+    value(ctx, `${v.combo.count}  ·  x${v.combo.mult}`, x + 400, mid + 8, 17, '#ffe27a');
+  }
+  if (v.swiftStreak > 0) label(ctx, `SWIFT x${v.swiftStreak}`, x + w - 300, mid + 26 - 4, 9, COLORS.batteryFull);
   // Score
   label(ctx, 'SCORE', x + w - 300, mid - 12);
   value(ctx, v.score, x + w - 300, mid + 8, 18);
@@ -334,7 +344,11 @@ function drawBatchPanel(ctx, v) {
     label(ctx, st.label, cx, cy + 1, 10, st.state === 'done' ? '#2b1a0c' : COLORS.ink, 'center');
     if (st.chimes) label(ctx, st.chimes, cx + 16, cy - 8, 8, COLORS.brassLight);
   });
-  if (bt.next) label(ctx, `→ ${bt.next}`, x + 72 + bt.stages.length * 34 - 6, y + 15, 10, COLORS.inkDim);
+  if (bt.next) {
+    const swift = bt.legLeft !== null && bt.legLeft > 0;
+    const tail = bt.legLeft === null ? '' : swift ? `  ⏱ ${bt.legLeft.toFixed(1)}s` : '  (late)';
+    label(ctx, `→ ${bt.next}${tail}`, x + 72 + bt.stages.length * 34 - 6, y + 15, 10, swift ? COLORS.batteryFull : COLORS.inkDim);
+  }
   // Purity bar in the batch colour
   const bx = x + 14, by = y + 32, bw = w - 70;
   ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';

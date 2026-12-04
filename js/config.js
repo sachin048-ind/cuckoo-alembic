@@ -163,17 +163,36 @@ export const WEIGHTS = {
 export const ELIXIR = {
   PURE_THRESHOLD: 80,        // final purity >= this: PURE ELIXIR (counts toward the quota)
   CLOUDY_THRESHOLD: 50,      // >= this: Cloudy (small score, doesn't count); below: Ruined
-  CLOUDY_SCORE: 50,          // points for a cloudy elixir
   COMPLETE_DELAY: 1.5,       // s between the final pure elixir and LEVEL_COMPLETE
 };
 
 // ------------------------------------------------------------------ scoring
+// Every point value in the game lives here (see ScoreManager in scoring.js).
 export const SCORE = {
-  ELIXIR_BASE: 200,          // per PURE elixir
-  PURITY_BONUS: 300,         // × purity (0–1) for a PURE elixir
-  TIME_BONUS_PER_SEC: 5,     // per whole second left at level end
+  // Chimes (× the PERFECT combo multiplier, up to COMBO_MAX)
+  PERFECT: 50,
+  GOOD: 20,
+  MISS: -10,
+  COMBO_MAX: 3,              // consecutive PERFECTs: x1, x2, x3 (MISS resets)
+  // Elixirs
+  PURE_ELIXIR: 500,          // + purity × PURITY_MULT (purity 0–100)
+  PURITY_MULT: 3,
+  CLOUDY_ELIXIR: 100,
+  // Penalties
+  CRACK: -300,               // a flask cracked
+  WEIGHT_HIT: -50,           // struck by a cuckoo weight
+  // Swift delivery: dock at the batch's next still within the target time
+  //   target = SWIFT_PATH_FACTOR × straight distance / SWIFT_SPEED + SWIFT_SLACK
+  SWIFT_LEG: 100,            // × streak (consecutive swift legs, up to SWIFT_STREAK_MAX)
+  SWIFT_STREAK_MAX: 3,
+  SWIFT_PATH_FACTOR: 1.4,    // routes bend around obstacles / through gates
+  SWIFT_SPEED: 240,          // px/s (top speed without dashing)
+  SWIFT_SLACK: 2,            // s for undocking and docking
+  // Level end
+  TIME_BONUS_PER_SEC: 5,     // per whole second left
   NO_CRACK_BONUS: 300,       // level finished without cracking a flask
 };
+
 
 // Star rating (1–3): finishing = 1 star, +1 for average purity >= PURITY,
 // +1 for no cracks AND at least TIME_SHARE of the time left. Victory shows

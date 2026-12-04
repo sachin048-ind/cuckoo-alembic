@@ -16,7 +16,7 @@
 // A "session" holds everything for one attempt at one level; restarting
 // builds a fresh one. Gameplay systems join the session in later phases.
 
-import { CANVAS_W, CANVAS_H, COLORS, MAX_DT, HEAT, BATTERY, ELIXIR, WEIGHTS, STALL_LOSE_TIME, font } from './config.js';
+import { CANVAS_W, CANVAS_H, COLORS, MAX_DT, HEAT, BATTERY, ELIXIR, WEIGHTS, STALL_LOSE_TIME, SCORE, font } from './config.js';
 import { Input } from './input.js';
 import { Arena } from './arena.js';
 import { Rig } from './rig.js';
@@ -27,7 +27,7 @@ import { sfx } from './audio.js';
 import { buildHudView, drawHud, VENT_VALVE } from './hud.js';
 import { Tips, drawTipBanner } from './tips.js';
 import { createWeights } from './weights.js';
-import { evaluateLevel, runStars } from './scoring.js';
+import { ScoreManager, evaluateLevel, runStars } from './scoring.js';
 import { loadBest, saveBest } from './storage.js';
 import { circleCircleContact, applyContact } from './collision.js';
 import { createNodes, toRoman } from './node.js';
@@ -247,24 +247,28 @@ function createStates(g) {
         dim(ctx, 0.55);
         const r = g.result;
         const hasNext = g.session.index + 1 < LEVELS.length;
-        drawPanel(ctx, 262, 96, 500, 470);
-        centerText(ctx, `${g.session.level.name}: complete!`, CANVAS_W / 2, 140, font(30, 700), COLORS.brassLight);
-        drawStars(ctx, CANVAS_W / 2, 188, r.stars, 22);
+        drawPanel(ctx, 262, 84, 500, 520);
+        centerText(ctx, `${g.session.level.name}: complete!`, CANVAS_W / 2, 122, font(30, 700), COLORS.brassLight);
+        drawStars(ctx, CANVAS_W / 2, 166, r.stars, 20);
+        const sign = (n) => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '0');
+        const b = r.breakdown;
         const rows = [
-          ['Pure elixirs', `${r.elixirs} / ${r.required}  (${r.batches} batches)`],
-          ['Average purity', `${r.avgPurity}%`],
-          ['Elixir points', `+${r.elixirPoints}`],
-          ['Time bonus', `${Math.floor(r.timeLeft)} s × 5 = +${r.timeBonus}`],
+          ['Pure elixirs', `${r.elixirs} / ${r.required}  (${r.batches} batches, avg ${r.avgPurity}%)`],
+          ['Chimes', `${sign(b.chimes)}  (best combo ${r.bestCombo})`],
+          ['Elixirs', sign(b.elixirs)],
+          ['Swift deliveries', sign(b.swift)],
+          ['Penalties', b.penalties ? sign(b.penalties) : '0'],
+          ['Time bonus', `${Math.floor(r.timeLeft)} s × ${SCORE.TIME_BONUS_PER_SEC} = +${r.timeBonus}`],
           ['No-crack bonus', r.noCrackBonus ? `+${r.noCrackBonus}` : `— (${r.cracks} cracked)`],
         ];
-        rows.forEach(([k, v], i) => drawRow(ctx, k, v, 236 + i * 34));
+        rows.forEach(([k, v], i) => drawRow(ctx, k, v, 208 + i * 32));
         ctx.fillStyle = COLORS.brass;
-        ctx.fillRect(312, 236 + rows.length * 34 - 14, 400, 2);
-        drawRow(ctx, 'Level score', String(r.score), 236 + rows.length * 34 + 8, true);
+        ctx.fillRect(312, 208 + rows.length * 32 - 14, 400, 2);
+        drawRow(ctx, 'Level score', String(r.score), 208 + rows.length * 32 + 8, true);
         const best = g.best[g.session.level.id];
-        centerText(ctx, g.newBest ? 'NEW BEST SCORE!' : `Best: ${best?.score ?? r.score}`, CANVAS_W / 2, 470, font(17, 700), g.newBest ? COLORS.elixirPure : COLORS.inkDim);
+        centerText(ctx, g.newBest ? 'NEW BEST SCORE!' : `Best: ${best?.score ?? r.score}`, CANVAS_W / 2, 512, font(17, 700), g.newBest ? COLORS.elixirPure : COLORS.inkDim);
         centerText(ctx, hasNext ? `Press ENTER for Level ${g.session.level.id + 1}` : 'Press ENTER to finish',
-          CANVAS_W / 2, 520, font(20, 700), COLORS.brassLight);
+          CANVAS_W / 2, 560, font(20, 700), COLORS.brassLight);
       },
       exit() {},
     },
@@ -448,7 +452,8 @@ export class Game {
       effects: new Effects(),   // steam trail etc. (per session, so restarts start clean)
       elapsed: 0,
       elixirs: 0,        // pure elixirs brewed (gameplay arrives in later phases)
-      score: 0,
+      scoring: new ScoreManager(),       // every in-play point change (scoring.js)
+      get score() { return this.scoring.total; },
       get timeLeft() { return Math.max(0, level.timeLimit - this.elapsed); },
     };
     this.bindBatteryEvents(session);
@@ -490,6 +495,13 @@ export class Game {
     node.canDock = false;
     s.dockedNode = node;
     s.rig.dockTo(node.dock, node.dockHeading);
+    // Delivered the batch to its next still: swift legs score (streak up to x3).
+    const leg = s.scoring.dockedAt(node, s.elapsed);
+    if (leg?.swift) {
+      s.effects.popup(`SWIFT DELIVERY +${leg.points}${leg.streak > 1 ? `  (streak x${leg.streak})` : ''}`, COLORS.batteryFull, { size: 28, life: 1.4 });
+    } else if (leg) {
+      s.effects.floatText(node.dock.x, node.dock.y - 40, `Delivered in ${leg.time.toFixed(1)} s (swift: ${leg.target.toFixed(1)} s)`, COLORS.inkDim);
+    }
     // Resume an unfinished stage here, or start one if the batch rules allow:
     // no batch -> only the stage I still starts one; with a batch -> only its next still.
     if (node.condense) return;
@@ -516,7 +528,9 @@ export class Game {
     const node = s.dockedNode;
     const color = { PERFECT: '#ffe27a', GOOD: '#8ee08a', MISS: '#ff6b4a' }[res.grade];
     const sign = res.purityDelta > 0 ? '+' : '';
-    s.effects.floatText(node.x, node.y - node.radius - 26, `${res.grade} ${sign}${res.purityDelta}`, color);
+    const pts = s.scoring.chime(res.grade);
+    s.effects.floatText(node.x, node.y - node.radius - 26,
+      `${res.grade} ${pts.points >= 0 ? '+' : ''}${pts.points}${pts.multiplier > 1 ? ` x${pts.multiplier}` : ''} · ${sign}${res.purityDelta}%`, color);
     if (res.grade === GRADE.PERFECT) s.effects.popup('PERFECT CHIME', '#ffe27a');
     if (res.grade !== GRADE.MISS) s.stats.chimes++;
     if (res.grade === GRADE.MISS) {
@@ -525,6 +539,7 @@ export class Game {
     }
     if (res.complete) {
       const done = s.batch.completeStage(condense.purity);
+      if (!done) s.scoring.startLeg(node, s.batch.nextNode, s.elapsed);   // the swift-delivery clock
       if (done) this.finishElixir(node);
       else {
         const next = s.batch.nextNode;
@@ -540,12 +555,12 @@ export class Game {
     const s = this.session;
     const purity = s.batch.purity;
     const result = classifyElixir(purity);
-    s.score += result.score;
+    const points = s.scoring.elixir(result, purity);
     if (result.counts) s.elixirs++;
     s.elixirLog.push({ grade: result.grade, purity: Math.round(purity) });
     const color = { [ELIXIR_GRADE.PURE]: COLORS.elixirPure, [ELIXIR_GRADE.CLOUDY]: COLORS.batteryLow, [ELIXIR_GRADE.RUINED]: COLORS.danger }[result.grade];
-    s.effects.floatText(node.x, node.y - node.radius - 52, `${result.label}! ${Math.round(purity)}%${result.score ? ` +${result.score}` : ''}`, color);
-    if (result.counts) s.effects.popup('+PURE ELIXIR', COLORS.elixirPure, { size: 40, life: 1.8 });
+    s.effects.floatText(node.x, node.y - node.radius - 52, `${result.label}! ${Math.round(purity)}%${points ? ` +${points}` : ''}`, color);
+    if (result.counts) s.effects.popup(`+PURE ELIXIR  +${points}`, COLORS.elixirPure, { size: 40, life: 1.8 });
     s.batch = null;
     if (s.elixirs >= s.level.elixirsRequired && s.completeTimer === null) s.completeTimer = ELIXIR.COMPLETE_DELAY;
   }
@@ -582,6 +597,8 @@ export class Game {
     for (const n of s.nodes) n.condense = null;
     s.batch = null;
     const last = s.flask.crack();
+    s.scoring.crack();
+    s.effects.floatText(s.rig.x, s.rig.y - 60, `${SCORE.CRACK}`, COLORS.danger);
     s.effects.impactSparks(s.rig.x, s.rig.y, 24);
     s.effects.popup('FLASK CRACKED', COLORS.danger, { size: 38, life: 1.8 });
     s.effects.floatText(s.rig.x, s.rig.y - 40, last ? 'The last flask cracked!' : `Flask cracked! Batch lost · ${s.flask.spares} spare${s.flask.spares === 1 ? '' : 's'} left`, COLORS.danger);
@@ -628,6 +645,7 @@ export class Game {
     rig.stun = WEIGHTS.STUN_TIME;
     rig.invuln = WEIGHTS.HIT_INVULN;
     s.stats.weightHits++;
+    s.scoring.weightHit();
     sfx.clang();
     s.effects.impactSparks(rig.x, rig.y, 18);
     s.effects.popup('STRUCK BY A WEIGHT', COLORS.copperLight, { size: 28, life: 1.2 });

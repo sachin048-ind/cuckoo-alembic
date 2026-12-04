@@ -9,12 +9,13 @@
 //        >= ELIXIR.PURE_THRESHOLD (80)    PURE ELIXIR   counts toward the quota
 //        >= ELIXIR.CLOUDY_THRESHOLD (50)  Cloudy        small score, doesn't count
 //        below                            Ruined        nothing
+//      (points: ScoreManager.elixir() in scoring.js)
 // The rig's flask changes colour as stages progress (and muddies with impurity).
 //
 // A batch is { stage, purity (0–100), color }: stage = the last COMPLETED
 // stage (0 = just started, nothing condensed yet).
 
-import { ELIXIR, SCORE } from './config.js';
+import { ELIXIR } from './config.js';
 
 /** Liquid colour after each completed stage (index = stage). */
 export const STAGE_COLORS = [
@@ -81,18 +82,11 @@ export class Batch {
   toJSON() { return { stage: this.stage, purity: Math.round(this.purity), color: this.color }; }
 }
 
-/** Grades a finished batch. */
+/** Grades a finished batch (points come from ScoreManager.elixir()). */
 export function classifyElixir(purity) {
-  if (purity >= ELIXIR.PURE_THRESHOLD) {
-    return {
-      grade: ELIXIR_GRADE.PURE, label: 'PURE ELIXIR', counts: true,
-      score: Math.round(SCORE.ELIXIR_BASE + SCORE.PURITY_BONUS * (purity / 100)),
-    };
-  }
-  if (purity >= ELIXIR.CLOUDY_THRESHOLD) {
-    return { grade: ELIXIR_GRADE.CLOUDY, label: 'Cloudy elixir', counts: false, score: ELIXIR.CLOUDY_SCORE };
-  }
-  return { grade: ELIXIR_GRADE.RUINED, label: 'Ruined batch', counts: false, score: 0 };
+  if (purity >= ELIXIR.PURE_THRESHOLD) return { grade: ELIXIR_GRADE.PURE, label: 'PURE ELIXIR', counts: true };
+  if (purity >= ELIXIR.CLOUDY_THRESHOLD) return { grade: ELIXIR_GRADE.CLOUDY, label: 'Cloudy elixir', counts: false };
+  return { grade: ELIXIR_GRADE.RUINED, label: 'Ruined batch', counts: false };
 }
 
 /**
