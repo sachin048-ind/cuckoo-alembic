@@ -43,7 +43,8 @@ export class Rig {
 
   /**
    * @param dt        seconds
-   * @param controls  { throttle, brake, steer } (booleans / steer -1..1)
+   * @param controls  { throttle, brake, steer, power } (booleans, steer -1..1,
+   *                  power = speed/accel multiplier from the battery)
    * @param arena     for collisions
    * @param effects   optional, for the steam trail
    */
@@ -53,18 +54,24 @@ export class Rig {
     let fwd = this.vx * fx + this.vy * fy;
     let side = this.vx * rx + this.vy * ry;
 
-    // --- forward / reverse (light rolling drag first, so the caps below are reachable)
-    fwd *= Math.exp(-RIG.ROLL_DRAG * dt);
+    // --- forward / reverse. `power` scales top speed and acceleration:
+    //     1 normal, BATTERY.DASH_MULTIPLIER while dashing, BATTERY.STALL_FACTOR stalled.
+    const power = controls.power ?? 1;
+    const maxFwd = RIG.MAX_SPEED * power;
+    const maxRev = RIG.MAX_REVERSE * Math.min(1, power);     // dashing doesn't boost reverse
+    fwd *= Math.exp(-RIG.ROLL_DRAG * dt);                    // light rolling drag first
     if (controls.throttle && !controls.brake) {
-      fwd = Math.min(RIG.MAX_SPEED, fwd + RIG.ACCEL * dt);
+      if (fwd < maxFwd) fwd = Math.min(maxFwd, fwd + RIG.ACCEL * power * dt);
     } else if (controls.brake && !controls.throttle) {
-      if (fwd > 0) fwd = Math.max(0, fwd - RIG.BRAKE * dt);            // brake first…
-      else fwd = Math.max(-RIG.MAX_REVERSE, fwd - RIG.REVERSE_ACCEL * dt);   // …then reverse
+      if (fwd > 0) fwd = Math.max(0, fwd - RIG.BRAKE * dt);                         // brake first…
+      else if (fwd > -maxRev) fwd = Math.max(-maxRev, fwd - RIG.REVERSE_ACCEL * Math.min(1, power) * dt);   // …then reverse
     } else {
-      fwd *= Math.exp(-RIG.FRICTION * dt);                             // coasting
+      fwd *= Math.exp(-RIG.FRICTION * dt);                                         // coasting
     }
-    if (fwd > RIG.MAX_SPEED) fwd = RIG.MAX_SPEED;
-    if (fwd < -RIG.MAX_REVERSE) fwd = -RIG.MAX_REVERSE;
+    // Above the current top speed (a dash just ended, or the battery stalled):
+    // ease back down instead of snapping.
+    if (fwd > maxFwd) fwd = Math.max(maxFwd, fwd - RIG.OVERSPEED_DECEL * dt);
+    if (fwd < -maxRev) fwd = Math.min(-maxRev, fwd + RIG.OVERSPEED_DECEL * dt);
 
     // --- sideways slide fades with grip (this is the drift)
     side *= Math.exp(-RIG.GRIP * dt);
@@ -103,7 +110,7 @@ export class Rig {
     this.jostle = { speed: strongest.impact, x: strongest.x, y: strongest.y };
   }
 
-  /** Puffs from the rear chimney while moving fast. */
+  /** Puffs from the rear chimney while moving fast (thicker while dashing). */
   emitSteam(dt, effects) {
     const ratio = this.speed / RIG.MAX_SPEED;
     if (ratio < RIG.STEAM_SPEED) { this.steamTimer = 0; return; }

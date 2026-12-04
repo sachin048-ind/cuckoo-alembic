@@ -80,9 +80,7 @@ export const RIG = {
   STEER_VISUAL: 0.45,        // rad: front-wheel angle drawn at full steer
   WALL_BOUNCE: 0.3,          // fraction of the into-wall speed bounced back
   WALL_SCRAPE: 0.15,         // fraction of the along-wall speed lost on contact
-  DASH_SPEED: 520,           // px/s burst (dash arrives with the battery phase)
-  DASH_TIME: 0.22,           // s
-  DASH_COOLDOWN: 0.6,        // s between dashes
+  OVERSPEED_DECEL: 320,      // px/s² back down to top speed after a dash ends
   PARK_SPEED: 40,            // px/s: slower than this counts as parked
   PARK_RADIUS: 34,           // px: distance to a node's pad to count as parked there
   STEAM_SPEED: 0.6,          // fraction of MAX_SPEED above which the chimney trails steam
@@ -93,14 +91,17 @@ export const RIG = {
 // ------------------------------------------------------------------ battery
 // Two cells: dashes drain the active cell; the idle cell slowly recharges.
 export const BATTERY = {
-  CELLS: 2,
-  CAPACITY: 100,             // charge units per cell
-  DASH_COST: 22,             // per dash
-  DRIVE_DRAIN: 1.2,          // per second while accelerating
-  RECHARGE_RATE: 6,          // per second for the idle cell
-  LOW_THRESHOLD: 25,         // gauge turns amber
-  SWAP_TIME: 0.4,            // s to switch cells
+  CAPACITY: 100,             // charge per cell (cells A and B)
+  DRIVE_DRAIN: 0.5,          // /s from the active cell while throttle or brake is held
+  DASH_DRAIN: 25,            // /s extra while dashing (Shift + throttle)
+  CONDENSE_DRAIN: 2,         // /s while condensing at a node
+  DASH_MULTIPLIER: 1.8,      // top speed and acceleration while dashing
+  STALL_FACTOR: 0.2,         // both cells empty: crawl at 20% speed, no dash
+  SWAP_COOLDOWN: 0.5,        // s between manual swaps (Q)
+  PAD_RECHARGE: 15,          // /s into the INACTIVE cell while on a charging pad
+  LOW_THRESHOLD: 20,         // "low battery" warning below this
 };
+
 
 // --------------------------------------------------------------------- heat
 // Each flask has a temperature 0–100; at MAX it overheats (bursts).

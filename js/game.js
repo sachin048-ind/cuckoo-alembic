@@ -16,12 +16,13 @@
 // A "session" holds everything for one attempt at one level; restarting
 // builds a fresh one. Gameplay systems join the session in later phases.
 
-import { CANVAS_W, CANVAS_H, COLORS, MAX_DT, HEAT, ARENA, font } from './config.js';
+import { CANVAS_W, CANVAS_H, COLORS, MAX_DT, HEAT, ARENA, BATTERY, font } from './config.js';
 import { Input } from './input.js';
 import { Arena } from './arena.js';
 import { Rig } from './rig.js';
 import { Effects } from './effects.js';
 import { Flask } from './heat.js';
+import { DualBattery } from './battery.js';
 import level1 from './levels/level1.js';
 import level2 from './levels/level2.js';
 
@@ -93,12 +94,26 @@ function createStates(g) {
         if (g.debug && I.wasPressed('debugWin')) { g.completeLevel(); return; }
         if (g.debug && I.wasPressed('debugLose')) { g.changeState(STATE.GAME_OVER, { reason: 'overheat' }); return; }
 
-        // Drive the rig.
+        // Battery: Q swaps cells; driving / dashing drain the active cell;
+        // a charging pad under the rig fills the inactive cell.
+        if (I.wasPressed('swapCell')) s.battery.swap();
+        const throttle = I.isDown('throttle'), brake = I.isDown('brake');
+        const dashing = I.isDown('dash') && throttle && s.battery.canDash();
+        s.battery.update(dt, {
+          driving: throttle || brake,
+          dashing,
+          condensing: false,              // nodes arrive in a later phase
+          onPad: g.rigOnChargingPad(),
+        });
+
+        // Drive the rig (power: 1.8× while dashing, 0.2× when stalled).
         const controls = {
-          throttle: I.isDown('throttle'),
-          brake: I.isDown('brake'),
+          throttle,
+          brake,
           steer: (I.isDown('right') ? 1 : 0) - (I.isDown('left') ? 1 : 0),
+          power: s.battery.powerFactor(dashing),
         };
+        s.dashing = dashing;
         s.rig.update(dt, controls, s.arena, s.effects);
         s.effects.update(dt);
 
@@ -292,18 +307,39 @@ export class Game {
     const arena = new Arena(level);   // static art is pre-rendered once per level
     const problems = arena.validate();
     if (problems.length) console.warn(`Level ${level.id} layout:`, problems);
-    return {
+    const session = {
       index,
       level,
       arena,
       rig: new Rig(level.spawn),
       flask: new Flask(),       // the flask the rig carries (heat system grows in its phase)
+      battery: new DualBattery(),
+      dashing: false,
       effects: new Effects(),   // steam trail etc. (per session, so restarts start clean)
       elapsed: 0,
       elixirs: 0,        // pure elixirs brewed (gameplay arrives in later phases)
       score: 0,
       get timeLeft() { return Math.max(0, level.timeLimit - this.elapsed); },
     };
+    this.bindBatteryEvents(session);
+    return session;
+  }
+
+  /** Battery events become floating messages above the rig. */
+  bindBatteryEvents(s) {
+    const say = (text, color) => s.effects.floatText(s.rig.x, s.rig.y - 34, text, color);
+    s.battery
+      .on('low', (cell) => say(`Cell ${cell} low!`, COLORS.batteryLow))
+      .on('switch', (cell, reason) => say(reason === 'auto' ? `Cell empty: switched to ${cell}` : `Cell ${cell}`, COLORS.brassLight))
+      .on('stall', () => say('STALLED: find a charging pad', COLORS.batteryEmpty))
+      .on('recover', (cell) => say(`Power restored (cell ${cell})`, COLORS.batteryFull))
+      .on('swapDenied', (why) => { if (why === 'empty') say(`Cell ${s.battery.inactiveCell} is empty`, COLORS.batteryEmpty); });
+  }
+
+  /** True while the rig's centre is on a charging pad. */
+  rigOnChargingPad() {
+    const { rig, arena } = this.session;
+    return arena.chargingPads.some((p) => Math.hypot(rig.x - p.x, rig.y - p.y) <= p.radius);
   }
 
   /**
@@ -347,6 +383,7 @@ export class Game {
     // Temporary flask readout (the full HUD comes later).
     const f = s.flask;
     centerText(ctx, `Flask ${Math.round(f.temp)}°`, CANVAS_W - 110, 40, font(20, 700), f.warning ? COLORS.danger : COLORS.ink);
+    drawBatteryGauge(ctx, s.battery, 200, 22, this.clock);
     // Temporary timer readout (the full HUD comes later).
     const warn = s.timeLeft <= 15;
     centerText(ctx, formatTime(s.timeLeft), CANVAS_W / 2, 40, font(28, 700), warn ? COLORS.danger : COLORS.brassLight);
@@ -407,6 +444,8 @@ export class Game {
       const r = s.rig;
       lines.push(`rig speed ${r.speed.toFixed(0)} px/s (fwd ${r.forwardSpeed.toFixed(0)}, drift ${r.sideSpeed.toFixed(0)})   heading ${(r.heading * 180 / Math.PI).toFixed(0)}°   puffs ${s.effects.puffs.length}`);
       lines.push(`flask ${s.flask.temp.toFixed(1)}° / ${HEAT.MAX}   impact cooldown ${r.impactCooldown.toFixed(2)} s`);
+      const b = s.battery;
+      lines.push(`battery A ${b.cellA.toFixed(1)}  B ${b.cellB.toFixed(1)}  active ${b.activeCell}  swap cd ${b.swapCooldown.toFixed(2)}${s.dashing ? '  DASH' : ''}${b.charging ? '  CHARGING' : ''}${b.stalled ? '  STALLED' : ''}`);
       const a = s.arena;
       lines.push(`arena: ${a.obstacles.length} obstacles, ${a.nodes.length} nodes, ${a.chargingPads.length} pads, ${a.weightLanes.length} lanes`);
     }
@@ -430,6 +469,41 @@ export class Game {
 // ==========================================================================
 // Drawing helpers (screens are drawn on the canvas, no DOM overlays)
 // ==========================================================================
+
+/**
+ * Temporary dual-battery gauge (the full HUD comes later): two bars, the
+ * active cell outlined in brass, a bolt on the cell being charged.
+ */
+function drawBatteryGauge(ctx, b, x, y, time) {
+  ctx.save();
+  ctx.font = font(13, 700);
+  ctx.textBaseline = 'middle';
+  for (const [i, cell] of ['A', 'B'].entries()) {
+    const by = y + i * 18, v = b.level(cell) / BATTERY.CAPACITY;
+    const active = cell === b.activeCell;
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+    ctx.fillRect(x, by, 120, 12);
+    ctx.fillStyle = b.level(cell) < BATTERY.LOW_THRESHOLD ? (b.level(cell) <= 0 ? COLORS.batteryEmpty : COLORS.batteryLow) : COLORS.batteryFull;
+    ctx.fillRect(x + 1, by + 1, 118 * v, 10);
+    ctx.lineWidth = active ? 2 : 1;
+    ctx.strokeStyle = active ? COLORS.brassLight : 'rgba(255, 255, 255, 0.25)';
+    ctx.strokeRect(x, by, 120, 12);
+    ctx.fillStyle = active ? COLORS.brassLight : COLORS.inkDim;
+    ctx.textAlign = 'right';
+    ctx.fillText(cell, x - 6, by + 6);
+    if (!active && b.charging && Math.floor(time * 4) % 2 === 0) {
+      ctx.textAlign = 'left';
+      ctx.fillStyle = COLORS.brassLight;
+      ctx.fillText('⚡', x + 124, by + 6);
+    }
+  }
+  if (b.stalled) {
+    ctx.textAlign = 'left';
+    ctx.fillStyle = COLORS.batteryEmpty;
+    ctx.fillText('STALLED', x + 140, y + 15);
+  }
+  ctx.restore();
+}
 
 const formatTime = (sec) => {
   const t = Math.max(0, Math.ceil(sec));
